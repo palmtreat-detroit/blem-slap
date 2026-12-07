@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=13';
+import { loadFemaleHead } from './femhead.js?v=17';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -472,7 +472,7 @@ async function buildFemaleRig() {
 // cranium), so the scalp is an ellipsoid fitted to the upper skull, pulled down onto the skin near the hairline
 // so it never floats or clips, with streaks combed toward the bun. Cheap: two meshes, no shells.
 const HAIR_GLSL = /* glsl */`
-  varying vec3 vHP; uniform vec3 uHC, uHB; uniform float uBun;
+  varying vec3 vHP; varying float vEdge; uniform vec3 uHC, uHB; uniform float uBun;
   float hh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float hn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
     return mix(mix(hh(i), hh(i + vec2(1, 0)), f.x), mix(hh(i + vec2(0, 1)), hh(i + vec2(1, 1)), f.x), f.y); }
@@ -483,8 +483,9 @@ function hairMaterial(isBun) {
   m.userData.u = { uHC: { value: new THREE.Vector3() }, uHB: { value: new THREE.Vector3(0, 1, 0) }, uBun: { value: isBun ? 1 : 0 } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, m.userData.u);
-    sh.vertexShader = 'varying vec3 vHP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHP = position;');
+    sh.vertexShader = 'attribute float aEdge; varying vec3 vHP; varying float vEdge;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHP = position; vEdge = aEdge;');
     sh.fragmentShader = HAIR_GLSL + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      if (uBun < 0.5 && vEdge < 0.0) discard; // smooth per-pixel hairline / ear cut
       {
         vec3 q = normalize(vHP - uHC), B = normalize(uHB);
         vec3 U = normalize(cross(B, abs(B.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), V = cross(B, U);
@@ -516,25 +517,32 @@ function buildFemaleHair(hp) {
   const v = new THREE.Vector3();
   for (let i = 0; i < hp.length; i += 3) { v.set(hp[i], hp[i + 1], hp[i + 2]).sub(C); const r = v.length(); const k = bin(v.divideScalar(r)); if (r > SR[k]) SR[k] = r; }
   // 3) cap = ellipsoid shell, only above her hairline
-  const sg = new THREE.SphereGeometry(1, 120, 80), P = sg.attributes.position, keep = new Uint8Array(P.count);
+  const sg = new THREE.SphereGeometry(1, 160, 110), P = sg.attributes.position, keep = new Uint8Array(P.count), edge = new Float32Array(P.count);
   const d = new THREE.Vector3(), p = new THREE.Vector3();
   const OFF = 0.035;
   for (let i = 0; i < P.count; i++) {
     d.fromBufferAttribute(P, i);
     p.copy(d).multiply(RAD).add(C); // ellipsoid point
     // her hairline, carried further down the nape so the cap tucks into the neck
-    const th = Math.atan2(Math.abs(p.x), p.z + 0.02), hy = Math.min(hairHyF(th), 0.47 - 0.03 * Math.abs(p.x)) - 0.25 * smooth(1.8, 2.5, th);
+    const th = Math.atan2(Math.abs(p.x), p.z + 0.02);
+    let hy = Math.min(hairHyF(th), 0.47 - 0.03 * Math.abs(p.x)) - 0.25 * smooth(1.8, 2.5, th);
+    // sides: carry the cap down around the ears (tucked-back hair) so the scan's gaps at temples/ears are covered
+    hy = Math.min(hy, hy + (0.02 - hy) * smooth(1.15, 1.45, th));
+    const eq = Math.hypot((Math.abs(p.x) - 0.62) / 0.17, (p.y + 0.06) / 0.28, (p.z + 0.06) / 0.17);
     const dir = p.clone().sub(C), rE = dir.length(); dir.divideScalar(rE);
     const rS = SR[bin(dir)];
     // near the hairline sit just on the skin; further up, the fitted dome (+ a little volume)
     const u = smooth(hy, hy + 0.16, p.y);
-    let r = rE + OFF * u;
+    const u2 = smooth(hy, hy + 0.3, p.y);
+    let r = rE * (1 - 0.13 * (1 - u2)) + OFF * u; // tuck the lower edge in toward the scalp
     if (rS) r = Math.max(rS + 0.004 + 0.02 * u, rS + (r - rS) * u);
     P.setXYZ(i, C.x + dir.x * r, C.y + dir.y * r, C.z + dir.z * r);
-    keep[i] = p.y > hy - 0.01 ? 1 : 0;
+    edge[i] = Math.min(p.y - hy, (eq - 1) * 0.3);
+    keep[i] = edge[i] > -0.06 ? 1 : 0;
   }
   const idx = sg.index.array, ni = [];
-  for (let t = 0; t < idx.length; t += 3) if (keep[idx[t]] && keep[idx[t + 1]] && keep[idx[t + 2]]) ni.push(idx[t], idx[t + 1], idx[t + 2]);
+  for (let t = 0; t < idx.length; t += 3) if (keep[idx[t]] || keep[idx[t + 1]] || keep[idx[t + 2]]) ni.push(idx[t], idx[t + 1], idx[t + 2]);
+  sg.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1));
   sg.setIndex(ni); sg.computeVertexNormals();
   const capM = hairMaterial(false), cap = new THREE.Mesh(sg, capM);
   cap.raycast = () => {};
@@ -644,6 +652,7 @@ function applyRealLook(T, S) {
   hairU.uStyle.value = 1; hairU.uStub.value = 0; hairU.uBrowK.value = 0; hairU.uLipAmt.value = 0.55;
   hairU.uHair.value.set(cur.tone === 'light' ? 0x24160c : 0x120c08); // painted edges match the cap
   for (const m of R.hairG.mats) m.color.copy(hairU.uHair.value).multiplyScalar(1.15);
+  R.parts.lashes.material.color.set(0x1a1210); // dark lashes on every tone (the texture's own read pale on light skin)
   hairU.uLipCol.value.set({ deep: 0x6e2c2c, tan: 0x9a4446, light: 0xb65a64 }[cur.tone]);
   hairU.uBlush.value = 0; // her scan already has natural colour; painted blush read as a dark band across the lower face
   hairU.uTat2.value?.dispose(); hairU.uTat2.value = buildFaceMarks('f', true);
