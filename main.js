@@ -9,7 +9,14 @@ const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/mode
 const LIBS = 'https://cdn.jsdelivr.net/npm/three@0.176.0/examples/jsm/libs/';
 
 // ---------------------------------------------------------------- setup
-const PATCHES = ['spade', 'crown', 'boombox', 'dice', 'xxface', 'yinyang', 'peace', 'anarchy', 'dollar', 'eightball'];
+// three sticker packs (from the BlemInk pack sheets); keys double as paths under patches/
+const PACKS = {
+  street: ['spade', 'crown', 'boombox', 'dice', 'xxface', 'yinyang', 'peace', 'anarchy', 'dollar', 'eightball'],
+  goth: ['fangs', 'voodoo', 'spider', 'snake', 'eye', 'moon', 'cross', 'cat', 'webheart', 'skull'].map((n) => 'goth/' + n),
+  trad: ['rose', 'swallow', 'panther', 'diamond', 'flame', 'anchor', 'butterfly', 'nstar', 'cherries', 'sun'].map((n) => 'trad/' + n),
+};
+const PACK_ORDER = ['street', 'goth', 'trad'];
+const PATCHES = PACK_ORDER.flatMap((k) => PACKS[k]); // atlas slot = index here (10 per row, one row per pack)
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -65,7 +72,7 @@ const hairU = {
   uStickM: { value: Array.from({ length: 24 }, () => new THREE.Matrix4()) },
   uStickI: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
   uZit: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uZitR: { value: 0.3 },
-  uStyle: { value: 0 }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLipAmt: { value: 0 },
+  uStyle: { value: 0 }, uBlush: { value: 0 }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLipAmt: { value: 0 },
 };
 const MAX_STICK = 24;
 
@@ -73,7 +80,7 @@ const MAX_STICK = 24;
 const ZONE_GLSL = /* glsl */`
   varying vec3 vDir; varying vec3 vRest; varying vec3 vHead;
   uniform vec3 uHair; uniform float uHL, uHLBack, uSide, uCheekSide, uCheekFront;
-  uniform float uStyle, uStub, uBrowK, uLipAmt; uniform vec3 uLipCol;
+  uniform float uStyle, uStub, uBrowK, uLipAmt, uBlush; uniform vec3 uLipCol;
   uniform sampler2D uAtlas; uniform sampler2D uTat; uniform sampler2D uTat2; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
   float hsh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -175,10 +182,11 @@ const ZONE_GLSL = /* glsl */`
       vec4 info = uStickI[i];
       vec2 uv = (q.xy - 0.5) * info.y + 0.5;
       // derivatives taken before the early-out so mip selection stays sane at the patch border
-      vec2 gx = dFdx(uv) * vec2(0.1, 1.0), gy = dFdy(uv) * vec2(0.1, 1.0);
+      vec2 gx = dFdx(uv) * vec2(0.1, 1.0 / 3.0), gy = dFdy(uv) * vec2(0.1, 1.0 / 3.0);
       if (abs(q.z) > 1.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) continue;
       vec2 cuv = clamp(uv, 0.004, 0.996);
-      vec4 tc = textureGrad(uAtlas, vec2((info.x + cuv.x) / 10.0, 1.0 - cuv.y), gx, gy);
+      float col10 = mod(info.x, 10.0), row3 = floor(info.x / 10.0 + 0.01);
+      vec4 tc = textureGrad(uAtlas, vec2((col10 + cuv.x) / 10.0, 1.0 - (row3 + cuv.y) / 3.0), gx, gy);
       float a = smoothstep(0.35, 0.65, tc.a);
       col = mix(col, tc.rgb * tc.rgb, a);
       m = max(m, a);
@@ -210,6 +218,11 @@ function skinMaterial(map, color = SKIN_TINT) {
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.6, 0.6), lips);
           lipAmt = lips;
           diffuseColor.rgb = mix(diffuseColor.rgb, uLipCol, lips * uLipAmt);
+          { // soft blush high on the cheekbones
+            vec2 bq = vec2((abs(vHead.x) - 0.37) / 0.14, (vHead.y + 0.07) / 0.09);
+            float bl = exp(-dot(bq, bq)) * smoothstep(0.4, 0.6, vHead.z) * uBlush;
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 0.82, 0.86), bl * 0.55);
+          }
           float stb = stubble(); // fine dark grain + a faint shadow
           float grain = smoothstep(0.5, 0.85, hsh(floor(vHead * 700.0)));
           stbAmt = stb; diffuseColor.rgb *= mix(1.0, 0.66 - 0.3 * grain, stb);
@@ -235,9 +248,9 @@ function skinMaterial(map, color = SKIN_TINT) {
           vec3 pp = vHead * 520.0;
           vec3 pn = vec3(vnoise(pp), vnoise(pp + 17.3), vnoise(pp + 41.7)) - 0.5;
           vec3 pn2 = vec3(vnoise(pp * 0.25 + 3.1), vnoise(pp * 0.25 + 9.4), vnoise(pp * 0.25 + 27.2)) - 0.5;
-          normal = normalize(normal + (pn * 0.13 + pn2 * 0.08) * (1.0 - stickAmt));
+          normal = normalize(normal + (pn * 0.13 + pn2 * 0.08) * (1.0 - stickAmt) * (1.0 - 0.55 * uBlush));
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor = mix(roughnessFactor, 0.16, lipAmt * uLipAmt); roughnessFactor = mix(roughnessFactor, 0.55, hairAmt * uStyle); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0));')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor = mix(roughnessFactor, 0.16, lipAmt * uLipAmt); roughnessFactor = mix(roughnessFactor, 0.55, hairAmt * uStyle); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0)); { vec2 cq = vec2((abs(vHead.x) - 0.36) / 0.16, (vHead.y + 0.02) / 0.1); float glow = exp(-dot(cq, cq)) * smoothstep(0.4, 0.6, vHead.z); roughnessFactor = mix(roughnessFactor, mix(0.62, 0.3, glow), uBlush * (1.0 - lipAmt) * (1.0 - hairAmt)); }')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt) * (1.0 - tatAmt * 0.85) * (1.0 - stbAmt * 0.6); material.specularColor *= (1.0 - tatAmt * 0.5) * (1.0 - stbAmt * 0.35); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; }');
   };
   return m;
@@ -300,6 +313,11 @@ function sculptFace(toHead, P) {
       const ul = G(x, y, z, [0, -0.33, 0.88], [0.19, 0.05, 0.12]); z += P.ul * ul; y += 0.01 * ul;
       const ll = G(x, y, z, [0, -0.48, 0.84], [0.18, 0.06, 0.12]); z += P.ll * ll; y -= 0.014 * ll;
       const mw = G(x, y, z, [0, -0.41, 0.85], [0.3, 0.1, 0.2]); x *= 1 + P.mw * mw;
+    }
+    if (P.cb) { // feminine: lifted cheekbones, softer brow ridge, tapered jaw angle
+      const cb = G(ax, y, z, [0.4, -0.05, 0.58], [0.13, 0.09, 0.22]); x += sx * P.cb * cb; z += P.cb * 0.7 * cb; y += P.cb * 0.4 * cb;
+      const brr = G(ax, y, z, [0.24, 0.27, 0.74], [0.2, 0.06, 0.14]); z -= P.brr * brr;
+      const ja = G(ax, y, z, [0.52, -0.56, 0.3], [0.14, 0.14, 0.3]); x -= sx * 0.03 * ja;
     }
     const jaw = smooth(-0.25, -0.6, y) * smooth(0.3, 0.6, ax); x += sx * P.jaw * jaw;
     const chin = smooth(-0.55, -0.85, y) * smooth(0.2, 0.75, z); x *= 1 - P.chin * chin;
@@ -397,7 +415,7 @@ const TONES = {
 };
 const SEXES = {
   m: { jaw: 0.035, chin: 0, W: 1.42, drop: 0.3, neck: { rx: 0.42, rz: 0.4 }, stub: 1, brow: 1, style: 0, lip: 0, chain: 1 },
-  f: { jaw: -0.03, chin: 0.1, W: 1.16, drop: 0.22, neck: { rx: 0.35, rz: 0.34 }, stub: 0, brow: 0.62, style: 1, lip: 0.8, chain: 0.8 },
+  f: { jaw: -0.035, chin: 0.12, W: 1.12, drop: 0.2, neck: { rx: 0.34, rz: 0.33 }, stub: 0, brow: 0.55, style: 1, lip: 0.6, chain: 0.8 },
 };
 // neck colour = skin tint × the face texture's average (derived from the original hand-matched pair)
 const NECK_K = (() => { const a = new THREE.Color(0x4a2a1e), b = new THREE.Color(SKIN_TINT); return [a.r / b.r, a.g / b.g, a.b / b.b]; })();
@@ -410,7 +428,7 @@ function applyLook() {
   let c = geoCache.get(key);
   if (!c) {
     sculptFace(toHeadM, { ...T.sculpt, jaw: S.jaw, chin: S.chin,
-      ...(cur.sex === 'f' ? { al: T.sculpt.al * 0.5, tip: T.sculpt.tip * 0.5, br: T.sculpt.br * 0.5, ul: T.sculpt.ul + 0.012, ll: T.sculpt.ll + 0.014 } : {}) });
+      ...(cur.sex === 'f' ? { al: T.sculpt.al * 0.2 - 0.018, tip: T.sculpt.tip * 0.2 - 0.08, br: T.sculpt.br * 0.2 - 0.06, ul: T.sculpt.ul + 0.004, ll: T.sculpt.ll + 0.008, mw: T.sculpt.mw * 0.4, cb: 0.022, brr: 0.018 } : {}) });
     const pos = g.attributes.position, v = new THREE.Vector3();
     const dir = new Float32Array(pos.count * 3), hp = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
@@ -429,21 +447,32 @@ function applyLook() {
   face.material.color.set(T.skin);
   hairU.uHair.value.set(T.hair);
   hairU.uStyle.value = S.style; hairU.uStub.value = S.stub; hairU.uBrowK.value = S.brow; hairU.uLipAmt.value = S.lip;
-  hairU.uLipCol.value.set(cur.tone === 'light' ? 0x9a3a4a : 0x4a1020);
+  hairU.uLipCol.value.set(cur.sex === 'f' ? { deep: 0x7a3434, tan: 0xa04c4e, light: 0xc46670 }[cur.tone] : (cur.tone === 'light' ? 0x9a3a4a : 0x4a1020));
+  hairU.uBlush.value = cur.sex === 'f' ? 1 : 0;
   hairU.uTat2.value?.dispose(); hairU.uTat2.value = buildFaceMarks(cur.sex);
   buildBody(S);
   buildAccessories(S, T, c.hp);
+  buildBraids(T, c.hp);
   const hint = document.getElementById('hint'); if (hint) hint.textContent = `DRAG A PATCH ONTO ${cur.sex === 'f' ? 'HER' : 'HIS'} FACE ↓`;
   if (document.getElementById('zitBtn').classList.contains('on')) spawnZits();
 }
 
 function faceMarksF(c, g, px, py, k) {
   // winged liner on both eyes (outer corners at x ≈ ±0.37), tiny heart under the viewer's-right eye
-  g.lineCap = 'round'; g.lineWidth = 7;
+  g.lineCap = 'round'; g.lineWidth = 6;
   for (const sd of [-1, 1]) {
     g.beginPath(); g.moveTo(px(sd * 0.16), py(0.168));
     g.quadraticCurveTo(px(sd * 0.27), py(0.2), px(sd * 0.37), py(0.16));
-    g.lineTo(px(sd * 0.445), py(0.205)); g.lineTo(px(sd * 0.36), py(0.172)); g.stroke();
+    g.lineTo(px(sd * 0.43), py(0.198)); g.lineTo(px(sd * 0.36), py(0.172)); g.stroke();
+    g.lineWidth = 3; // lashes flicking up and out along the lid, longer toward the outer corner
+    for (let i = 0; i <= 9; i++) {
+      const u = i / 9, x0 = 0.17 + u * 0.19, y0 = 0.17 + 0.03 * Math.sin(u * Math.PI) - 0.008 * u;
+      const L = 0.012 + 0.02 * u * u, ang = 1.45 - u * 0.75;
+      g.beginPath(); g.moveTo(px(sd * x0), py(y0));
+      g.quadraticCurveTo(px(sd * (x0 + Math.cos(ang) * L * 0.4)), py(y0 + Math.sin(ang) * L * 0.7), px(sd * (x0 + Math.cos(ang) * L)), py(y0 + Math.sin(ang) * L));
+      g.stroke();
+    }
+    g.lineWidth = 6;
   }
   { const x = px(0.33), y = py(-0.02), r = 0.014 * k;
     g.beginPath(); g.moveTo(x, y + r * 1.3);
@@ -479,14 +508,170 @@ function buildAccessories(S, T, hp) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0055, 8, 32), silver);
     ring.rotation.y = Math.PI / 2 - 0.15; accG.add(ring);
     lipRing = { mesh: ring, idx };
-    // high sleek bun with a scrunchie
-    const hairM = new THREE.MeshPhysicalMaterial({ color: T.hair, roughness: 0.38, sheen: 0.8, sheenColor: new THREE.Color(0x6a4a3a), clearcoat: 0.3, clearcoatRoughness: 0.4 });
-    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.27, 40, 24), hairM);
-    bun.scale.set(1, 0.85, 0.95); bun.position.set(0, 0.98, -0.32); accG.add(bun); ink(bun, 0.012);
-    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.045, 12, 40), new THREE.MeshStandardMaterial({ color: 0xff3da8, roughness: 0.7 }));
-    tie.position.set(0, 0.82, -0.25); tie.rotation.x = 1.1; accG.add(tie);
   }
 }
+// ---------------------------------------------------------------- her hair: long knotless braids, middle part
+// Braids are tubes laid over a radial envelope of head + neck + torso, so they drape instead of clipping.
+// They live in bust space and blend between the head's transform (roots) and the body's (hanging ends).
+const HAIR_BLEND = { value: new THREE.Matrix4() };
+const hairHyF = (th) => { // her hairline height around the head (must match the shader's female branch)
+  let hy = 0.48 + 0.03 * smooth(0, 0.5, th);
+  hy += (0.42 - hy) * smooth(0.6, 1.0, th); hy += (0.24 - hy) * smooth(1.05, 1.36, th);
+  hy += (0.2 - hy) * smooth(1.36, 1.5, th); hy += (-0.4 - hy) * smooth(1.8, 2.25, th);
+  return hy;
+};
+let braidG = null;
+function buildBraids(T, hp) {
+  if (braidG) { bust.remove(braidG); braidG.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); braidG = null; }
+  if (cur.sex !== 'f') return;
+  let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const C = new THREE.Vector3(0, 0.12, -0.06);
+  // body points in head space (head space == bust space at rest)
+  const pts = [hp];
+  if (neckMesh) pts.push(neckMesh.geometry.attributes.position.array);
+  bodyG.children.forEach((o) => { if (o.isMesh && !o.isInstancedMesh && o.geometry.attributes.position.count > 2000) pts.push(o.geometry.attributes.position.array); });
+  // spherical map (head) and cylindrical map (neck/torso) of the outermost surface
+  const NA = 72, NE = 36, NY = 80, Y0 = -2.4, DY = 0.035;
+  const SR = new Float32Array(NA * NE), CR = new Float32Array(NA * NY);
+  const aBin = (az) => Math.min(NA - 1, Math.floor(((az + Math.PI) / (2 * Math.PI)) * NA));
+  for (const arr of pts) for (let i = 0; i < arr.length; i += 3) {
+    const x = arr[i] - C.x, y = arr[i + 1] - C.y, z = arr[i + 2] - C.z, r = Math.hypot(x, y, z), az = Math.atan2(x, z);
+    const e = Math.min(NE - 1, Math.max(0, Math.floor(((Math.asin(y / r) + Math.PI / 2) / Math.PI) * NE)));
+    const k = e * NA + aBin(az); if (r > SR[k]) SR[k] = r;
+    const yb = Math.floor((arr[i + 1] - Y0) / DY);
+    if (yb >= 0 && yb < NY) { const rc = Math.hypot(x, z), kc = yb * NA + aBin(az); if (rc > CR[kc]) CR[kc] = rc; }
+  }
+  const dilate = (src, rows, da, dr) => {
+    const out = new Float32Array(src.length);
+    for (let r = 0; r < rows; r++) for (let a = 0; a < NA; a++) {
+      let m = 0;
+      for (let j = -dr; j <= dr; j++) { const rr = r + j; if (rr < 0 || rr >= rows) continue; for (let i = -da; i <= da; i++) m = Math.max(m, src[rr * NA + ((a + i + NA) % NA)]); }
+      out[r * NA + a] = m;
+    }
+    return out;
+  };
+  const SRd = dilate(SR, NE, 2, 1), CRd = dilate(CR, NY, 2, 1);
+  for (let e = NE - 2; e >= 0; e--) for (let a = 0; a < NA; a++) if (!SRd[e * NA + a]) SRd[e * NA + a] = SRd[(e + 1) * NA + a];
+  for (let e = 1; e < NE; e++) for (let a = 0; a < NA; a++) if (!SRd[e * NA + a]) SRd[e * NA + a] = SRd[(e - 1) * NA + a];
+  const samp = (M, rows, az, rf) => { // bilinear, wrapped in azimuth
+    const af = ((az + Math.PI) / (2 * Math.PI)) * NA - 0.5, a0 = Math.floor(af), ta = af - a0;
+    const r0 = Math.max(0, Math.min(rows - 1, Math.floor(rf - 0.5))), r1 = Math.min(rows - 1, r0 + 1), tr = Math.max(0, Math.min(1, rf - 0.5 - r0));
+    const A = (a) => ((a % NA) + NA) % NA;
+    const v = (r, a) => M[r * NA + A(a)];
+    return (v(r0, a0) * (1 - ta) + v(r0, a0 + 1) * ta) * (1 - tr) + (v(r1, a0) * (1 - ta) + v(r1, a0 + 1) * ta) * tr;
+  };
+  const headR = (az, el) => samp(SRd, NE, az, ((el + Math.PI / 2) / Math.PI) * NE);
+  const bodyR = (az, y) => samp(CRd, NY, az, (y - Y0) / DY);
+
+  // roots: rings of roughly even spacing over the scalp, behind the hairline, skipping a middle part
+  const lite = matchMedia('(pointer: coarse)').matches, roots = [], SP = lite ? 0.1 : 0.088;
+  for (let el = 1.5; el > -0.75; el -= SP / 0.82) {
+    const n = Math.max(1, Math.round((2 * Math.PI * 0.82 * Math.cos(el)) / SP));
+    for (let i = 0; i < n; i++) {
+      const az = ((i + 0.5 + (rnd() - 0.5) * 0.5) / n) * 2 * Math.PI - Math.PI, e = el + (rnd() - 0.5) * 0.04;
+      const r = headR(az, e), x = Math.sin(az) * Math.cos(e) * r, y = C.y + Math.sin(e) * r, z = C.z + Math.cos(az) * Math.cos(e) * r;
+      const th = Math.atan2(Math.abs(x), z + 0.02), hy = hairHyF(th);
+      if (y < hy + 0.012) continue;
+      if (Math.abs(x) < 0.04 && z > -0.4) continue; // middle part
+      roots.push({ az, el: e, edge: y < hy + 0.09 && Math.abs(az) < 1.0 });
+    }
+  }
+  const honey = new THREE.Color(0x8a5524), base = new THREE.Color({ deep: 0x1d1511, tan: 0x23170f, light: 0x33200f }[cur.tone]);
+  const pos = [], nrm = [], uvs = [], wts = [], cols = [], ind = [];
+  const cuffs = [];
+  const RAD = lite ? 0.024 : 0.022, RS = lite ? 5 : 6, up = new THREE.Vector3();
+  for (const rt of roots) {
+    const sd = Math.sign(rt.az) || 1, a = Math.abs(rt.az);
+    // where the braid ends up around the head: face-framers fall just in front of the ear, the rest tuck behind it
+    const framer = rt.edge && a > 0.6 && a < 0.95 && rnd() < 0.85;
+    let a1 = framer ? 1.12 + a * 0.25 + rnd() * 0.08 : Math.max(a, 1.88 + rnd() * 0.35);
+    a1 += (Math.PI - a1) * 0.1 * rnd();
+    const layer = Math.max(0, Math.min(1, (rt.el + 0.3) / 1.7));
+    const offL = 0.03 + 0.085 * layer + rnd() * 0.012;
+    const P = [];
+    const N1 = 18, elE = -0.62 - rnd() * 0.1;
+    // over the head: follow the great circle from the root down to where it leaves the head, so it falls away from the part
+    const d0 = new THREE.Vector3(Math.sin(rt.az) * Math.cos(rt.el), Math.sin(rt.el), Math.cos(rt.az) * Math.cos(rt.el));
+    const d1 = new THREE.Vector3(sd * Math.sin(a1) * Math.cos(elE), Math.sin(elE), Math.cos(a1) * Math.cos(elE));
+    // framers first run along the hairline out to the temple (clear of brows/tattoo), then fall
+    // front roots get a waypoint at the temple, above the hairline, so nothing cuts across the forehead
+    const way = framer || a < 1.25;
+    const aM = framer ? 1.15 : 1.28, elM = framer ? rt.el : Math.max(Math.min(rt.el, 0.55), 0.4);
+    const dm = way ? new THREE.Vector3(sd * Math.sin(aM) * Math.cos(elM), Math.sin(elM), Math.cos(aM) * Math.cos(elM)) : null;
+    const q0 = new THREE.Quaternion(), qq = new THREE.Quaternion(), dd = new THREE.Vector3();
+    const q1 = new THREE.Quaternion().setFromUnitVectors(d0, d1), qa = way ? new THREE.Quaternion().setFromUnitVectors(d0, dm) : null, qb = way ? new THREE.Quaternion().setFromUnitVectors(dm, d1) : null;
+    for (let k = 0; k <= N1; k++) {
+      const u = k / N1;
+      if (!way) { qq.slerpQuaternions(q0, q1, u); dd.copy(d0).applyQuaternion(qq); }
+      else if (u < 0.35) { qq.slerpQuaternions(q0, qa, u / 0.35); dd.copy(d0).applyQuaternion(qq); }
+      else { qq.slerpQuaternions(q0, qb, (u - 0.35) / 0.65); dd.copy(dm).applyQuaternion(qq); }
+      const az = Math.atan2(dd.x, dd.z), el = Math.asin(Math.max(-1, Math.min(1, dd.y)));
+      const r = headR(az, el) + 0.006 + (offL - 0.006) * smooth(framer ? 0.3 : 0, framer ? 0.6 : 0.25, u);
+      P.push(new THREE.Vector3(dd.x * r, C.y + dd.y * r, C.z + dd.z * r));
+    }
+    // then hang: straight down, resting on the shoulders/back via the cylindrical map
+    let last = P[P.length - 1], az = Math.atan2(last.x, last.z - C.z), rr = Math.hypot(last.x, last.z - C.z);
+    const yEnd = (a1 < 1.4 ? -1.45 : -1.55) - rnd() * 0.3, offH = 0.025 + 0.06 * layer;
+    const sway = (rnd() - 0.5) * 0.003;
+    for (let y = last.y - 0.06; y > yEnd; y -= 0.06) {
+      az += sway; rr = Math.max(rr - 0.004, bodyR(az, y) + offH);
+      P.push(new THREE.Vector3(Math.sin(az) * rr, y, C.z + Math.cos(az) * rr));
+    }
+    const curve = new THREE.CatmullRomCurve3(P, false, 'centripetal');
+    const len = curve.getLength(), seg = Math.max(20, Math.ceil(len / 0.032));
+    const fr = curve.computeFrenetFrames(seg, false);
+    const col = rnd() < 0.14 ? honey : base, v0 = pos.length / 3;
+    for (let i = 0; i <= seg; i++) {
+      const t = i / seg, p = curve.getPointAt(t), N = fr.normals[i], B = fr.binormals[i];
+      const taper = (0.6 + 0.4 * smooth(0, 0.03, t)) * (1 - 0.55 * smooth(0.94, 1, t));
+      const w = smooth(-0.75, -0.2, p.y);
+      for (let j = 0; j <= RS; j++) {
+        const ang = (j / RS) * Math.PI * 2;
+        up.copy(N).multiplyScalar(Math.cos(ang)).addScaledVector(B, Math.sin(ang));
+        pos.push(p.x + up.x * RAD * taper, p.y + up.y * RAD * taper, p.z + up.z * RAD * taper);
+        nrm.push(up.x, up.y, up.z); uvs.push((t * len) / 0.034, j / RS); wts.push(w); cols.push(col.r, col.g, col.b);
+      }
+    }
+    for (let i = 0; i < seg; i++) for (let j = 0; j < RS; j++) {
+      const a0 = v0 + i * (RS + 1) + j, b0 = a0 + RS + 1;
+      ind.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1);
+    }
+    if (rnd() < 0.16) { const t = 0.55 + rnd() * 0.35, p = curve.getPointAt(t); if (p.y < -0.8) cuffs.push([p, curve.getTangentAt(t)]); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setAttribute('aW', new THREE.Float32BufferAttribute(wts, 1));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  g.setIndex(ind);
+  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, sheen: 0.35, sheenRoughness: 0.4, sheenColor: new THREE.Color(0x5a3a28), envMapIntensity: 0.6 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uHeadM = HAIR_BLEND;
+    sh.vertexShader = 'attribute float aW; uniform mat4 uHeadM; varying vec2 vBr;\n' + sh.vertexShader
+      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(mix(normal, mat3(uHeadM) * normal, aW));')
+      .replace('#include <begin_vertex>', 'vec3 transformed = mix(position, (uHeadM * vec4(position, 1.0)).xyz, aW); vBr = uv;');
+    sh.fragmentShader = 'varying vec2 vBr;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { // three-strand braid: chevrons running down the tube, dark grooves between the plaits
+          float fold = abs(vBr.y * 2.0 - 1.0);
+          float b = fract(vBr.x + fold * 0.85);
+          float groove = smoothstep(0.0, 0.2, b) * smoothstep(1.0, 0.78, b);
+          float strands = 0.85 + 0.3 * fract(sin(floor(vBr.y * 40.0 + b * 6.0) * 91.7) * 4375.85);
+          diffuseColor.rgb *= mix(0.3, 1.1, groove) * strands;
+        }`);
+  };
+  braidG = new THREE.Group(); bust.add(braidG);
+  const mesh = new THREE.Mesh(g, m); mesh.raycast = () => {}; braidG.add(mesh);
+  if (cuffs.length) { // a few gold braid cuffs
+    const gold = new THREE.MeshPhysicalMaterial({ color: GOLD, metalness: 1, roughness: 0.18, clearcoat: 0.6, envMapIntensity: 2.2 });
+    const cg = new THREE.CylinderGeometry(RAD * 1.45, RAD * 1.45, 0.034, 16, 1, true);
+    const im = new THREE.InstancedMesh(cg, gold, cuffs.length), q = new THREE.Quaternion(), M4 = new THREE.Matrix4();
+    cuffs.forEach(([p, tg], i) => { q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tg); M4.compose(p, q, new THREE.Vector3(1, 1, 1)); im.setMatrixAt(i, M4); });
+    im.raycast = () => {}; braidG.add(im);
+  }
+}
+
 const _lp = new THREE.Vector3(), _ld = new THREE.Vector3();
 function updateLipRing() {
   if (!lipRing) return;
@@ -726,26 +911,19 @@ function onHead(x, y) {
 }
 
 function buildAtlas() {
-  const cv = document.createElement('canvas'); cv.width = 4000; cv.height = 400;
+  const cv = document.createElement('canvas'); cv.width = 4000; cv.height = 1200;
   const ctx = cv.getContext('2d');
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.NoColorSpace; tex.anisotropy = 8;
   PATCHES.forEach((n, i) => {
     const img = new Image();
-    img.onload = () => { ctx.drawImage(img, i * 400 + 6, 6, 388, 388); tex.needsUpdate = true; };
+    img.onload = () => { ctx.drawImage(img, (i % 10) * 400 + 6, Math.floor(i / 10) * 400 + 6, 388, 388); tex.needsUpdate = true; };
     img.src = `patches/${n}.png`;
   });
   return tex;
 }
 
 // ---------------------------------------------------------------- textures
-const loader = new THREE.TextureLoader();
-const TEX = {};
-for (const n of PATCHES) {
-  TEX[n] = loader.load(`patches/${n}.png`);
-  TEX[n].colorSpace = THREE.SRGBColorSpace;
-  TEX[n].anisotropy = 8;
-}
 
 // ---------------------------------------------------------------- audio
 let actx, muted = false;
@@ -876,7 +1054,7 @@ function stickOn(hit, name) {
   for (const z of [...zits]) if (z.p.distanceTo(c) < size * 0.45 + 0.02 / faceScale()) { removeZit(z); covered++; }
   return covered;
 }
-window.__dbg = { stickers, hairU, get face() { return face; } };
+window.__dbg = { stickers, hairU, camera, get face() { return face; }, get braidG() { return braidG; } };
 function syncStickers() {
   hairU.uStickN.value = stickers.length;
   stickers.forEach((st, i) => {
@@ -919,11 +1097,18 @@ function clearZits() { for (const z of [...zits]) removeZit(z); }
 // ---------------------------------------------------------------- UI: rails + dragging
 const railL = document.getElementById('railL'), railR = document.getElementById('railR');
 const ghost = document.getElementById('ghost'), hint = document.getElementById('hint');
-PATCHES.forEach((n, i) => {
-  const d = document.createElement('div'); d.className = 'patch'; d.dataset.name = n;
-  d.innerHTML = `<img src="patches/${n}.png" alt="${n} patch" draggable="false">`;
-  (i < 5 ? railL : railR).appendChild(d);
-});
+let pack = 'street';
+function fillRails() {
+  railL.innerHTML = railR.innerHTML = '';
+  PACKS[pack].forEach((n, i) => {
+    const d = document.createElement('div'); d.className = 'patch'; d.dataset.name = n;
+    d.innerHTML = `<img src="patches/${n}.png" alt="${n.split('/').pop()} patch" draggable="false">`;
+    (i < 5 ? railL : railR).appendChild(d);
+  });
+}
+fillRails();
+// warm the cache so switching packs is instant
+for (const n of PATCHES) new Image().src = `patches/${n}.png`;
 
 const ndc = new THREE.Vector2();
 let drag = null;       // sticker drag
@@ -1013,6 +1198,62 @@ document.getElementById('zitBtn').onclick = (e) => {
     burst(innerWidth / 2, innerHeight * 0.3, 'COVER EM!', '#ff3da8');
   } else { clearZits(); zitHud.style.display = 'none'; }
 };
+// ---------------------------------------------------------------- sticker packs + package-style spatter backdrop
+const PACK_INK = {
+  street: { cols: ['#c6f000', '#0099ff', '#c6f000'], pk: '#c6f000', pk2: '#0099ff' },
+  goth: { cols: ['#e0142f', '#8a2be2', '#e0142f'], pk: '#ff3a52', pk2: '#8a2be2' },
+  trad: { cols: ['#19b3a6', '#f0b429', '#e2442f'], pk: '#f0b429', pk2: '#19b3a6' },
+};
+const spat = document.getElementById('spat');
+let spatSeed = 1;
+function srand() { spatSeed = (spatSeed * 16807) % 2147483647; return (spatSeed - 1) / 2147483646; }
+function splat(ctx, x, y, r, col) {
+  ctx.fillStyle = col;
+  // main blob: wobbly circle
+  ctx.beginPath();
+  const N = 28, ph = srand() * 6;
+  for (let i = 0; i <= N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    const rr = r * (0.78 + 0.22 * Math.sin(a * 3 + ph) * Math.sin(a * 5 - ph) + 0.12 * srand());
+    i ? ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) : ctx.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  ctx.fill();
+  // spikes + flung droplets
+  const n = 9 + Math.floor(srand() * 9);
+  for (let i = 0; i < n; i++) {
+    const a = srand() * Math.PI * 2, d = r * (1.0 + srand() * 1.8), s = r * (0.05 + srand() * 0.13);
+    const ex = x + Math.cos(a) * d, ey = y + Math.sin(a) * d;
+    ctx.beginPath(); ctx.ellipse(ex, ey, s * (1.6 + srand() * 2), s, a, 0, Math.PI * 2); ctx.fill();
+    if (srand() < 0.55) { // streak back toward the blob
+      ctx.beginPath(); ctx.moveTo(x + Math.cos(a - 0.06) * r * 0.7, y + Math.sin(a - 0.06) * r * 0.7);
+      ctx.lineTo(ex, ey); ctx.lineTo(x + Math.cos(a + 0.06) * r * 0.7, y + Math.sin(a + 0.06) * r * 0.7); ctx.fill();
+    }
+  }
+  for (let i = 0; i < 26; i++) { // fine mist
+    const a = srand() * Math.PI * 2, d = r * (1.2 + srand() * 2.8), s = 1 + srand() * r * 0.05;
+    ctx.beginPath(); ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, s, 0, Math.PI * 2); ctx.fill();
+  }
+}
+function drawSpatter() {
+  const dpr = Math.min(devicePixelRatio, 2), W = innerWidth, H = innerHeight;
+  spat.width = W * dpr; spat.height = H * dpr;
+  const ctx = spat.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const P = PACK_INK[pack]; spatSeed = 7 + PACK_ORDER.indexOf(pack) * 101;
+  const m = Math.min(W, H);
+  // splats hug the corners/edges, away from the head
+  const spots = [[0.08, 0.2], [0.92, 0.16], [0.05, 0.82], [0.95, 0.86], [0.28, 0.06], [0.74, 0.95], [0.18, 0.55], [0.84, 0.5], [0.55, 0.03]];
+  spots.forEach(([u, v], i) => splat(ctx, u * W + (srand() - 0.5) * 60, v * H + (srand() - 0.5) * 60, m * (0.035 + srand() * 0.05), P.cols[i % P.cols.length]));
+  const root = document.documentElement.style; root.setProperty('--pk', P.pk); root.setProperty('--pk2', P.pk2);
+}
+function setPack(k) {
+  if (k === pack) return;
+  pack = k; fillRails();
+  document.querySelectorAll('#packs .btn').forEach((x) => x.classList.toggle('on', x.dataset.pack === k));
+  spat.classList.add('swap');
+  setTimeout(() => { drawSpatter(); spat.classList.remove('swap'); }, 300);
+}
+for (const b of document.querySelectorAll('#packs .btn')) b.onclick = () => { setPack(b.dataset.pack); sfxBoop?.(); };
+drawSpatter();
 for (const b of document.querySelectorAll('#tones .sw')) b.onclick = () => {
   if (!face || cur.tone === b.dataset.tone) return;
   cur.tone = b.dataset.tone; document.querySelectorAll('#tones .sw').forEach((x) => x.classList.toggle('on', x === b)); applyLook(); sfxBoop?.();
@@ -1037,7 +1278,7 @@ function resize() {
   camera.lookAt(LOOK);
   camera.updateProjectionMatrix();
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', () => { resize(); drawSpatter(); }); resize();
 
 
 // ---------------------------------------------------------------- loop
@@ -1085,30 +1326,31 @@ function tick() {
     const w = Math.pow(Math.sin(wink * Math.PI), 0.5); // snaps shut, holds a beat, opens
     grimace = Math.max(0, grimace - dt * 1.3);
     const g = Math.min(1, grimace);
+    const F = cur.sex === 'f' ? 1 : 0; // her resting face: open eyes, lifted brows, soft smile
     for (const e of eyes) {
       e.squint = Math.max(0, e.squint - dt * 1.2);
       const s = Math.min(1, e.squint);
       const k = e.side < 0 ? SIDE_NEG : (SIDE_NEG === 'L' ? 'R' : 'L');
       const wk = e.side === winkSide ? w : 0;
-      morph('eyeBlink_' + k, Math.max(b, s * 0.95, wk, 0.14 - worry * 0.14));
-      morph('eyeSquint_' + k, 0.32 + s * 0.7);
-      morph('cheekSquint_' + k, 0.1 + s * 0.9 + wk * 0.6);
-      morph('browDown_' + k, 0.15 + s * 0.9 - worry * 0.15);
+      morph('eyeBlink_' + k, Math.max(b, s * 0.95, wk, (0.14 - F * 0.04) - worry * 0.14));
+      morph('eyeSquint_' + k, 0.32 - F * 0.2 + s * 0.7);
+      morph('cheekSquint_' + k, 0.1 + F * 0.08 + s * 0.9 + wk * 0.6);
+      morph('browDown_' + k, 0.15 - F * 0.15 + s * 0.9 - worry * 0.15);
       morph('noseSneer_' + k, s * 0.7);
       morph('eyeWide_' + k, worry * 0.45);
-      morph('browOuterUp_' + k, worry * 0.2);
+      morph('browOuterUp_' + k, worry * 0.2 + F * 0.22);
       const towards = (grimaceDir === e.side) ? 1 : 0.55;
       morph('mouthStretch_' + k, g * 0.7 * towards);
       morph('mouthUpperUp_' + k, g * 0.55 * towards);
       morph('mouthFrown_' + k, g * 0.35 + worry * 0.35);
-      morph('mouthSmile_' + k, (k === 'R' ? 0.2 : 0.1) * (1 - g) + w * (e.side === winkSide ? 0.55 : 0.2));
-      morph('mouthPress_' + k, 0.04 * (1 - g));
+      morph('mouthSmile_' + k, (k === 'R' ? 0.2 : 0.1 + F * 0.12) * (1 - g) + w * (e.side === winkSide ? 0.55 : 0.2));
+      morph('mouthPress_' + k, 0.04 * (1 - g) * (1 - F));
       morph('mouthRollLower_' + k, 0);
     }
     morph('browInnerUp', worry * 0.85);
     morph('jawOpen', g * 0.12 + worry * 0.05);
-    morph('mouthShrugLower', 0.12 * (1 - g));
-    morph('mouthRollLower', 0.1 * (1 - g));
+    morph('mouthShrugLower', (0.12 - F * 0.09) * (1 - g));
+    morph('mouthRollLower', (0.1 - F * 0.1) * (1 - g));
     morph('mouthFunnel', worry * 0.12);
     // eyes track the patch while dragging, otherwise drift toward the cursor
     const gx = look.x * (drag ? 0.45 : 0.8) - yaw * 0.35;
@@ -1123,6 +1365,7 @@ function tick() {
   for (const st of stickers) if (st.t < 1) { st.t = Math.min(1, st.t + dt * 6); anim = true; }
   if (anim) syncStickers();
   if (face) updateLipRing();
+  if (braidG) { headPivot.updateMatrix(); head.updateMatrix(); HAIR_BLEND.value.multiplyMatrices(headPivot.matrix, head.matrix); }
   if (zits.length && face) hairU.uZitR.value = (0.04 + Math.sin(t * 5) * 0.004) / faceScale();
 
   renderer.render(scene, camera);
