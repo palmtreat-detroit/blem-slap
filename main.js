@@ -61,7 +61,7 @@ const hairU = {
   uHair: { value: new THREE.Color(0x0f0b09) },
   uHL: { value: ZONES.hl }, uHLBack: { value: ZONES.hlBack }, uSide: { value: ZONES.side },
   uCheekSide: { value: ZONES.cheekSide }, uCheekFront: { value: ZONES.cheekFront },
-  uAtlas: { value: null }, uStickN: { value: 0 },
+  uAtlas: { value: null }, uTat: { value: null }, uStickN: { value: 0 },
   uStickM: { value: Array.from({ length: 24 }, () => new THREE.Matrix4()) },
   uStickI: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
   uZit: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uZitR: { value: 0.3 },
@@ -72,7 +72,7 @@ const MAX_STICK = 24;
 const ZONE_GLSL = /* glsl */`
   varying vec3 vDir; varying vec3 vRest; varying vec3 vHead;
   uniform vec3 uHair; uniform float uHL, uHLBack, uSide, uCheekSide, uCheekFront;
-  uniform sampler2D uAtlas; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
+  uniform sampler2D uAtlas; uniform sampler2D uTat; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
   float hsh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
     return mix(mix(mix(hsh(i), hsh(i+vec3(1,0,0)), f.x), mix(hsh(i+vec3(0,1,0)), hsh(i+vec3(1,1,0)), f.x), f.y),
@@ -87,34 +87,30 @@ const ZONE_GLSL = /* glsl */`
     hair = smoothstep(hl - 0.01, hl + 0.01, d.y + jit * 0.01);
     hairLen = hair * mix(0.18, 0.72, smoothstep(hl, hl + 0.4, d.y)) * mix(0.75, 1.0, smoothstep(0.0, 0.7, d.z));
     vec3 h = vHead;
-    // cheek line in head space: mustache height at the centre, dips to the mouth corner, then rises diagonally to the sideburn
     float ax = abs(h.x);
-    float cheek = mix(-0.255, -0.37, smoothstep(0.12, 0.28, ax));
-    cheek = mix(cheek, -0.19, smoothstep(0.3, 0.6, ax));
-    beard = smoothstep(cheek + 0.012, cheek - 0.012, h.y + jit * 0.025) * smoothstep(-0.55, -0.35, d.z);
+    beard = 0.0; beardLen = 0.0; // clean-shaven
     lips = (1.0 - smoothstep(0.8, 1.05, length(vec2(h.x / 0.215, (h.y + 0.43) / 0.085)))) * smoothstep(0.55, 0.7, h.z);
-    float lipGap = (1.0 - smoothstep(0.9, 1.2, length(vec2(h.x / 0.24, (h.y + 0.44) / 0.085)))) * smoothstep(0.55, 0.7, h.z);
-    beard *= 1.0 - lipGap;
-    beard *= smoothstep(-1.0, -0.82, h.y);
-    // jaw-line beard stops in front of the ear; only the under-jaw part wraps further back
-    beard *= mix(1.0, smoothstep(0.0, 0.1, h.z), smoothstep(-0.72, -0.52, h.y));
-    beardLen = beard * mix(0.4, 1.0, smoothstep(cheek, cheek - 0.14, h.y));
-    // slim sideburn: a strip just in front of the ear joining scalp hair to the beard
-    float sb = smoothstep(0.5, 0.56, abs(h.x)) * smoothstep(0.03, 0.07, h.z) * (1.0 - smoothstep(0.13, 0.17, h.z + jit * 0.02))
-             * smoothstep(-0.42, -0.36, h.y);
-    beard = max(beard, sb); beardLen = max(beardLen, sb * 0.4);
     // keep everything off the ears: generous bare ring, hair shortens as it nears it so shells never overhang
     vec3 e = vec3((abs(h.x) - 0.62) / 0.14, (h.y + 0.06) / 0.25, (h.z + 0.06) / 0.14);
     float el = length(e);
     float ear = 1.0 - smoothstep(0.95, 1.12, el);
     float nearEar = smoothstep(0.95, 1.6, el);
-    hair *= 1.0 - ear; beard *= 1.0 - ear;
-    hairLen *= (1.0 - ear) * mix(0.3, 1.0, nearEar); beardLen *= (1.0 - ear) * mix(0.3, 1.0, nearEar);
+    hair *= 1.0 - ear;
+    hairLen *= (1.0 - ear) * mix(0.3, 1.0, nearEar);
     // brows: arched band above each eye
     float t = clamp((ax - 0.08) / 0.42, 0.0, 1.0);
     float by = 0.265 + 0.035 * sin(t * 3.14159) - 0.02 * t;
     float thick = mix(0.034, 0.012, t);
     brow = smoothstep(thick, thick * 0.4, abs(h.y - by + jit * 0.01)) * smoothstep(0.06, 0.1, ax) * (1.0 - smoothstep(0.47, 0.52, ax)) * smoothstep(0.5, 0.65, h.z);
+  }
+  // old-english face tattoo arched across the forehead, just above the brows
+  float tatMask(){
+    vec3 h = vHead;
+    float W = 0.7, y0 = 0.32, H = 0.175;
+    float yy = h.y + 0.32 * h.x * h.x;
+    vec2 uv = vec2((h.x + W * 0.5) / W, (yy - y0) / H);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
+    return texture2D(uTat, uv).a * smoothstep(0.45, 0.6, h.z);
   }
   float zitMask(out vec3 zc){
     float m = 0.0; zc = vec3(0.0);
@@ -161,7 +157,7 @@ function skinMaterial(map, color = SKIN_TINT) {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, hairU);
     s.vertexShader = ZONE_VS_HEAD + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = aDir; vRest = aRest; vHead = aHead;');
-    s.fragmentShader = ZONE_GLSL + 'float hairAmt; float beardAmt; float stickAmt; float lipAmt;\n' + s.fragmentShader
+    s.fragmentShader = ZONE_GLSL + 'float hairAmt; float beardAmt; float stickAmt; float lipAmt; float tatAmt;\n' + s.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           float hair, hairLen, beard, beardLen, brow, lips;
@@ -177,6 +173,8 @@ function skinMaterial(map, color = SKIN_TINT) {
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, hair * 0.8);
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, brow * 0.7);
           hairAmt = hair; beardAmt = max(beard, brow);
+          float tat = tatMask(); tatAmt = tat; // slightly bled, blue-black ink
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.02, 0.03), tat * 0.92);
           vec3 zc; float zm = zitMask(zc);
           diffuseColor.rgb = mix(diffuseColor.rgb, zc, zm);
           vec3 sc; stickAmt = stickMask(sc);
@@ -191,7 +189,7 @@ function skinMaterial(map, color = SKIN_TINT) {
           normal = normalize(normal + (pn * 0.13 + pn2 * 0.08) * (1.0 - stickAmt));
         }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0));')
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; }');
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt) * (1.0 - tatAmt * 0.85); material.specularColor *= 1.0 - tatAmt * 0.5; material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; }');
   };
   return m;
 }
@@ -323,6 +321,7 @@ async function loadHead() {
   face.geometry.setAttribute('aRest', pos.clone());
   buildNeck(hp, toHead, cranC, radii);
   hairU.uAtlas.value = buildAtlas();
+  hairU.uTat.value = buildTattoo('Blemink');
   window.__head = { box, cranC, radii, model, face, M: face.morphTargetDictionary, ZONES, hairU };
 
   const orig = face.material;
@@ -350,6 +349,24 @@ async function loadHead() {
   buildBody(box);
 }
 
+function buildTattoo(text) {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 256;
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 8;
+  const draw = () => {
+    const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
+    g.font = '200px "UnifrakturMaguntia", "Old English Text MT", serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const w = g.measureText(text).width, sc = Math.min(1.25, 990 / w);
+    g.save(); g.translate(512, 136); g.scale(sc, sc);
+    g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 3; // soft ink bleed
+    g.fillStyle = '#000'; g.fillText(text, 0, 0);
+    g.restore(); tex.needsUpdate = true;
+  };
+  draw();
+  document.fonts.load('190px "UnifrakturMaguntia"').then(draw).catch(() => {});
+  return tex;
+}
+
 function buildBody(box) {
   const skin = new THREE.MeshPhysicalMaterial({ color: 0x5a3324, roughness: 0.55, sheen: 0.4, sheenColor: new THREE.Color(0xff9a70) });
   const neckTopY = box.min.y + 0.25;
@@ -368,18 +385,18 @@ function buildChain(surfaces) {
   bust.updateMatrixWorld(true);
   const rc = new THREE.Raycaster();
   const ctrl = [], norms = [];
-  const K = 48, cz = -0.2, yTop = new THREE.Box3().setFromObject(surfaces[1]).max.y;
+  const K = 48, cz = -0.1, yTop = new THREE.Box3().setFromObject(surfaces[1]).max.y;
   for (let k = 0; k < K; k++) {
     // sides/back rest on the collar line; the front hangs down onto the chest (ray blends from straight down to horizontal)
     const a = (k / K) * Math.PI * 2, front = Math.pow(Math.max(0, Math.cos(a)), 2.2);
     const out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
-    const guide = new THREE.Vector3(out.x * 0.64, yTop - 0.34 * front, cz + out.z * 0.64);
+    const guide = new THREE.Vector3(out.x * (0.5 + 0.04 * front), yTop - 0.26 * front, cz + out.z * (out.z > 0 ? 0.56 : 0.45));
     const dir = new THREE.Vector3(0, 1, 0).lerp(out, Math.min(1, front * 1.4)).normalize().negate();
     rc.set(guide.clone().addScaledVector(dir, -3), dir);
     const hit = rc.intersectObjects(surfaces, false)[0];
     const n = hit ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
     const p = hit ? hit.point.clone() : guide;
-    ctrl.push(bust.worldToLocal(p.addScaledVector(n, 0.03))); norms.push(n);
+    ctrl.push(bust.worldToLocal(p.addScaledVector(n, 0.022))); norms.push(n);
   }
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
   const pitch = 0.046, N = Math.round(curve.getLength() / pitch);
@@ -406,7 +423,7 @@ function buildChain(surfaces) {
   const disc = new THREE.Mesh(new THREE.LatheGeometry(prof, 64).rotateX(Math.PI / 2), gold); medal.add(disc);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.012, 10, 64), gold); ring.position.z = 0.035; medal.add(ring);
   const bail = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.013, 10, 24), gold); bail.position.set(0, 0.19, 0); bail.rotation.y = Math.PI / 2; medal.add(bail);
-  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0, transmission: 0.6, ior: 2.4, thickness: 0.2 }));
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), new THREE.MeshPhysicalMaterial({ color: 0xdff0ff, metalness: 0.2, roughness: 0, ior: 2.4, iridescence: 0.6, clearcoat: 1, envMapIntensity: 3, flatShading: true }));
   gem.scale.z = 0.4; gem.position.z = 0.05; medal.add(gem);
   // rest it on the chest: cast in from the front just below the chain's lowest point
   rc.set(new THREE.Vector3(0, fp.y - 0.17, 3).applyMatrix4(bust.matrixWorld), new THREE.Vector3(0, 0, -1));
@@ -797,7 +814,7 @@ function resize() {
   const halfH = mobile ? 1.75 : 1.7, halfW = 1.15;
   const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const dist = Math.max(halfH / tanH, halfW / (tanH * aspect));
-  LOOK.y = mobile ? -0.82 : -0.4;
+  LOOK.y = mobile ? -0.3 : -0.4;
   camera.position.set(0, LOOK.y + 0.35, dist);
   camera.lookAt(LOOK);
   camera.updateProjectionMatrix();
