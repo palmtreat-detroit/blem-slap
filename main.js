@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=12';
+import { loadFemaleHead } from './femhead.js?v=13';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -229,8 +229,9 @@ function skinMaterial(map, color = SKIN_TINT) {
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(0.002)) * uLidCol, sock);
             // hair texels left on the skin beside the face (sideburns/temples): matte curly hair, not glossy skin
             float faceOv = (1.0 - smoothstep(0.42, 0.5, abs(vHead.x))) * smoothstep(0.25, 0.4, vHead.z) * step(vHead.y, 0.46);
-            float sideHair = smoothstep(0.1, 0.05, lm) * (1.0 - faceOv) * (1.0 - step(0.12, sock));
-            hair = max(hair, sideHair);
+            // her old curly texels at the temples/sideburns: repaint as plain skin (the sleek hairline is geometric)
+            float texHair = smoothstep(0.1, 0.05, lm) * (1.0 - faceOv) * (1.0 - step(0.12, sock)) * (1.0 - hair);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(0.002)) * uLidCol * 1.25, texHair);
           }
           lips *= mix(1.0, smoothstep(2.4, 4.2, sampledDiffuseColor.r / max(sampledDiffuseColor.g, 0.002)), uReal);
           #endif
