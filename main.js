@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=17';
+import { loadFemaleHead } from './femhead.js?v=19';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -259,7 +259,8 @@ function skinMaterial(map, color = SKIN_TINT) {
             scalp = uHair * (0.55 + 0.75 * st);
           }
           if (uReal > 0.5) { // scan: sleek gelled-back hair (matches the cap in buildFemaleHair), soft clean hairline
-            hair = max(hair, smoothstep(0.45, 0.49, vHead.y + 0.03 * abs(vHead.x) + (vnoise(vHead * 40.0) - 0.5) * 0.012));
+            scalp *= 0.7; // match the cap's tone so there's no grey band at the hairline
+            hair = max(hair, smoothstep(0.43, 0.5, vHead.y + 0.03 * abs(vHead.x) + (vnoise(vec3(vHead.x * 220.0, vHead.y * 12.0, vHead.z * 220.0)) - 0.5) * 0.04) * 0.9);
           }
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, hair * mix(0.8, 0.97, uStyle));
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, brow * 0.7);
@@ -283,7 +284,7 @@ function skinMaterial(map, color = SKIN_TINT) {
       // scanned head: the coloured rim lights sit behind her; let them only graze the silhouette, not the front of the nose/chin
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
         'getDirectionalLightInfo( directionalLight, directLight );\n{ float back = smoothstep(0.05, -0.35, directLight.direction.z); float edge = (1.0 - smoothstep(0.2, 0.55, normalize(vDir).z)) * smoothstep(0.3, 0.7, 1.0 - dot(geometryNormal, geometryViewDir)); directLight.color *= mix(1.0, mix(0.08, 1.0, edge), back * uReal); }'))
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt) * (1.0 - tatAmt * 0.85) * (1.0 - stbAmt * 0.6); material.specularColor *= (1.0 - tatAmt * 0.5) * (1.0 - stbAmt * 0.35); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; material.sheenColor *= 1.0 - hm * uReal; material.roughness = mix(material.roughness, 0.42, hm * uReal); }');
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt) * (1.0 - tatAmt * 0.85) * (1.0 - stbAmt * 0.6); material.specularColor *= (1.0 - tatAmt * 0.5) * (1.0 - stbAmt * 0.35); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; material.sheenColor *= 1.0 - hm * uReal; material.roughness = mix(material.roughness, 0.88, hm * uReal); material.specularColor *= 1.0 - hm * 0.8 * uReal; }');
   };
   return m;
 }
@@ -478,18 +479,22 @@ const HAIR_GLSL = /* glsl */`
     return mix(mix(hh(i), hh(i + vec2(1, 0)), f.x), mix(hh(i + vec2(0, 1)), hh(i + vec2(1, 1)), f.x), f.y); }
 `;
 function hairMaterial(isBun) {
-  const m = new THREE.MeshPhysicalMaterial({ color: 0x15100c, roughness: 0.58, sheen: 0.45, sheenRoughness: 0.45, sheenColor: new THREE.Color(0x6a4630),
-    specularIntensity: 0.5, envMapIntensity: 0.18 });
+  const m = new THREE.MeshPhysicalMaterial({ color: 0x15100c, roughness: 0.9, sheen: 0.25, sheenRoughness: 0.8, sheenColor: new THREE.Color(0x5a3c2a),
+    specularIntensity: 0.12, envMapIntensity: 0.04 }); // matte, natural hair
   m.userData.u = { uHC: { value: new THREE.Vector3() }, uHB: { value: new THREE.Vector3(0, 1, 0) }, uBun: { value: isBun ? 1 : 0 } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, m.userData.u);
     sh.vertexShader = 'attribute float aEdge; varying vec3 vHP; varying float vEdge;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHP = position; vEdge = aEdge;');
     sh.fragmentShader = HAIR_GLSL + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      if (uBun < 0.5 && vEdge < 0.0) discard; // smooth per-pixel hairline / ear cut
       {
         vec3 q = normalize(vHP - uHC), B = normalize(uHB);
         vec3 U = normalize(cross(B, abs(B.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), V = cross(B, U);
         float az = atan(dot(q, U), dot(q, V)), pol = acos(clamp(dot(q, B), -1.0, 1.0));
+        if (uBun < 0.5) { // wispy hairline: individual strand tips break up the edge, thinning toward it
+          float wisp = hn(vec2(az * 260.0, pol * 18.0)) * 0.7 + hn(vec2(az * 90.0, pol * 6.0)) * 0.3;
+          if (vEdge < 0.05 * wisp) discard;
+          diffuseColor.rgb *= mix(1.25, 1.0, smoothstep(0.0, 0.06, vEdge)); // thinner = a touch lighter at the edge
+        }
         // cap: strands run along meridians into the bun; bun: a coiled twist around its axis
         vec2 sp = uBun > 0.5 ? vec2(az * 5.0 + pol * 9.0, pol * 2.0) : vec2(az * 34.0, pol * 2.5);
         float st = hn(sp) * 0.55 + hn(sp * vec2(3.1, 1.0) + 7.0) * 0.45;
