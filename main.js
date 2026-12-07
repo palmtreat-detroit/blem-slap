@@ -56,7 +56,7 @@ const head = new THREE.Group(); head.position.set(0, 0.85, 0); headPivot.add(hea
 const skinTargets = [], eyeTargets = [];
 let face = null, M = {}, eyeL = null, eyeR = null, eyeRest = {};
 const rc = new THREE.Raycaster();
-const ZONES = { hl: 0.62, hlBack: -0.1, side: 0.45, cheekSide: -0.28, cheekFront: -0.47 };
+const ZONES = { hl: 0.62, hlBack: -0.1, side: 0.45, cheekSide: -0.46, cheekFront: -0.5 };
 const hairU = {
   uHair: { value: new THREE.Color(0x0f0b09) },
   uHL: { value: ZONES.hl }, uHLBack: { value: ZONES.hlBack }, uSide: { value: ZONES.side },
@@ -86,20 +86,31 @@ const ZONE_GLSL = /* glsl */`
     hl -= side * uSide;
     hair = smoothstep(hl - 0.01, hl + 0.01, d.y + jit * 0.01);
     hairLen = hair * mix(0.18, 0.72, smoothstep(hl, hl + 0.4, d.y)) * mix(0.75, 1.0, smoothstep(0.0, 0.7, d.z));
-    float cheek = mix(uCheekSide, uCheekFront, smoothstep(0.1, 0.8, d.z));
-    beard = smoothstep(cheek + 0.02, cheek - 0.02, d.y + jit * 0.03) * smoothstep(-0.55, -0.35, d.z);
     vec3 h = vHead;
+    // cheek line in head space: mustache height at the centre, dips to the mouth corner, then rises diagonally to the sideburn
+    float ax = abs(h.x);
+    float cheek = mix(-0.255, -0.37, smoothstep(0.12, 0.28, ax));
+    cheek = mix(cheek, -0.19, smoothstep(0.3, 0.6, ax));
+    beard = smoothstep(cheek + 0.012, cheek - 0.012, h.y + jit * 0.025) * smoothstep(-0.55, -0.35, d.z);
     lips = (1.0 - smoothstep(0.8, 1.05, length(vec2(h.x / 0.215, (h.y + 0.43) / 0.085)))) * smoothstep(0.55, 0.7, h.z);
     float lipGap = (1.0 - smoothstep(0.9, 1.2, length(vec2(h.x / 0.24, (h.y + 0.44) / 0.085)))) * smoothstep(0.55, 0.7, h.z);
     beard *= 1.0 - lipGap;
     beard *= smoothstep(-1.0, -0.82, h.y);
-    beardLen = beard * mix(0.45, 1.0, smoothstep(cheek, cheek - 0.2, d.y));
-    // keep hair off the ears (ellipsoid around each ear, a little clearance ring included)
-    vec3 e = vec3((abs(h.x) - 0.63) / 0.1, (h.y + 0.04) / 0.23, (h.z + 0.07) / 0.18);
-    float ear = 1.0 - smoothstep(0.85, 1.05, length(e));
-    hair *= 1.0 - ear; hairLen *= 1.0 - ear; beard *= 1.0 - ear; beardLen *= 1.0 - ear;
+    // jaw-line beard stops in front of the ear; only the under-jaw part wraps further back
+    beard *= mix(1.0, smoothstep(0.0, 0.1, h.z), smoothstep(-0.72, -0.52, h.y));
+    beardLen = beard * mix(0.4, 1.0, smoothstep(cheek, cheek - 0.14, h.y));
+    // slim sideburn: a strip just in front of the ear joining scalp hair to the beard
+    float sb = smoothstep(0.5, 0.56, abs(h.x)) * smoothstep(0.03, 0.07, h.z) * (1.0 - smoothstep(0.13, 0.17, h.z + jit * 0.02))
+             * smoothstep(-0.42, -0.36, h.y);
+    beard = max(beard, sb); beardLen = max(beardLen, sb * 0.4);
+    // keep everything off the ears: generous bare ring, hair shortens as it nears it so shells never overhang
+    vec3 e = vec3((abs(h.x) - 0.62) / 0.14, (h.y + 0.06) / 0.25, (h.z + 0.06) / 0.14);
+    float el = length(e);
+    float ear = 1.0 - smoothstep(0.95, 1.12, el);
+    float nearEar = smoothstep(0.95, 1.6, el);
+    hair *= 1.0 - ear; beard *= 1.0 - ear;
+    hairLen *= (1.0 - ear) * mix(0.3, 1.0, nearEar); beardLen *= (1.0 - ear) * mix(0.3, 1.0, nearEar);
     // brows: arched band above each eye
-    float ax = abs(h.x);
     float t = clamp((ax - 0.08) / 0.42, 0.0, 1.0);
     float by = 0.265 + 0.035 * sin(t * 3.14159) - 0.02 * t;
     float thick = mix(0.034, 0.012, t);
@@ -348,22 +359,62 @@ function buildBody(box) {
   const cg = new THREE.TorusGeometry(0.56, 0.065, 14, 64); cg.rotateX(Math.PI / 2);
   const collar = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ color: 0x2b2833, roughness: 0.8 }));
   collar.position.set(0, neckTopY - 0.58, -0.25); collar.rotation.x = 0.25; bust.add(collar); ink(collar, 0.01);
-  const gold = new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: 0.22 });
-  // cuban-ish link chain: many small tori around a tilted loop
-  const links = new THREE.Group(); links.position.set(0, neckTopY - 0.6, -0.12); links.rotation.x = 0.7; bust.add(links);
-  const lg = new THREE.TorusGeometry(0.04, 0.016, 8, 16);
-  const LN = 72, R = 0.8;
-  const inst = new THREE.InstancedMesh(lg, gold, LN); const dm = new THREE.Object3D();
-  for (let i = 0; i < LN; i++) {
-    const a = (i / LN) * Math.PI * 2;
-    dm.position.set(Math.sin(a) * R, 0, Math.cos(a) * R * 0.92);
-    dm.rotation.set(Math.PI / 2, a, i % 2 ? Math.PI / 2 : 0); dm.updateMatrix(); inst.setMatrixAt(i, dm.matrix);
+  buildChain([shirt, collar]);
+}
+
+// cuban link chain: drapes on the shirt/collar surface around the neck and down the chest
+function buildChain(surfaces) {
+  const gold = new THREE.MeshPhysicalMaterial({ color: GOLD, metalness: 1, roughness: 0.16, clearcoat: 0.6, clearcoatRoughness: 0.12, envMapIntensity: 2.2 });
+  bust.updateMatrixWorld(true);
+  const rc = new THREE.Raycaster();
+  const ctrl = [], norms = [];
+  const K = 48, cz = -0.2, yTop = new THREE.Box3().setFromObject(surfaces[1]).max.y;
+  for (let k = 0; k < K; k++) {
+    // sides/back rest on the collar line; the front hangs down onto the chest (ray blends from straight down to horizontal)
+    const a = (k / K) * Math.PI * 2, front = Math.pow(Math.max(0, Math.cos(a)), 2.2);
+    const out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+    const guide = new THREE.Vector3(out.x * 0.64, yTop - 0.34 * front, cz + out.z * 0.64);
+    const dir = new THREE.Vector3(0, 1, 0).lerp(out, Math.min(1, front * 1.4)).normalize().negate();
+    rc.set(guide.clone().addScaledVector(dir, -3), dir);
+    const hit = rc.intersectObjects(surfaces, false)[0];
+    const n = hit ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
+    const p = hit ? hit.point.clone() : guide;
+    ctrl.push(bust.worldToLocal(p.addScaledVector(n, 0.03))); norms.push(n);
   }
-  links.add(inst);
-  const medal = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.04, 48).rotateX(Math.PI / 2), gold);
-  medal.position.set(0, -0.2, 0.8); medal.rotation.x = -0.7; links.add(medal); ink(medal, 0.008);
+  const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
+  const pitch = 0.046, N = Math.round(curve.getLength() / pitch);
+  // flattened oval link
+  const lg = new THREE.TorusGeometry(0.036, 0.0135, 10, 24); lg.scale(1.35, 1, 0.75);
+  const inst = new THREE.InstancedMesh(lg, gold, N);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), tw = new THREE.Quaternion(), up = new THREE.Vector3();
+  const T = new THREE.Vector3(), S = new THREE.Vector3(), Nn = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+  for (let i = 0; i < N; i++) {
+    const u = i / N;
+    const pos = curve.getPointAt(u); curve.getTangentAt(u, T);
+    const kk = Math.floor(u * K); up.copy(norms[kk]).lerp(norms[(kk + 1) % K], u * K - kk).normalize();
+    S.crossVectors(T, up).normalize(); Nn.crossVectors(S, T).normalize();
+    m.makeBasis(T, S, Nn); q.setFromRotationMatrix(m);
+    tw.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (i % 2 ? 1 : -1) * 0.5); q.multiply(tw); // alternating twist = cuban look
+    m.compose(pos, q, one); inst.setMatrixAt(i, m);
+  }
+  inst.castShadow = true; bust.add(inst);
+
+  // medallion hanging at the lowest front point
+  const fp = curve.getPointAt(0), fn = norms[0];
+  const medal = new THREE.Group(); bust.add(medal);
+  const prof = [[0, -0.03], [0.15, -0.03], [0.17, -0.015], [0.17, 0.015], [0.15, 0.03], [0.12, 0.035], [0, 0.035]].map(([x, y]) => new THREE.Vector2(x, y));
+  const disc = new THREE.Mesh(new THREE.LatheGeometry(prof, 64).rotateX(Math.PI / 2), gold); medal.add(disc);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.012, 10, 64), gold); ring.position.z = 0.035; medal.add(ring);
+  const bail = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.013, 10, 24), gold); bail.position.set(0, 0.19, 0); bail.rotation.y = Math.PI / 2; medal.add(bail);
   const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0, transmission: 0.6, ior: 2.4, thickness: 0.2 }));
-  gem.scale.z = 0.4; gem.position.z = 0.03; medal.add(gem);
+  gem.scale.z = 0.4; gem.position.z = 0.05; medal.add(gem);
+  // rest it on the chest: cast in from the front just below the chain's lowest point
+  rc.set(new THREE.Vector3(0, fp.y - 0.17, 3).applyMatrix4(bust.matrixWorld), new THREE.Vector3(0, 0, -1));
+  const mh = rc.intersectObjects(surfaces, false)[0];
+  const mn = mh ? mh.face.normal.clone().transformDirection(mh.object.matrixWorld) : new THREE.Vector3(0, 0.3, 1).normalize();
+  medal.position.copy(mh ? bust.worldToLocal(mh.point.clone()) : fp.clone().setY(fp.y - 0.17)).addScaledVector(mn, 0.04);
+  medal.lookAt(bust.localToWorld(medal.position.clone().add(mn)));
+  medal.scale.setScalar(0.85); ink(disc, 0.006);
 }
 
 // neck lofted from the head's own lower rim (jaw line + skull base) down into the collar
@@ -746,7 +797,7 @@ function resize() {
   const halfH = mobile ? 1.75 : 1.7, halfW = 1.15;
   const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const dist = Math.max(halfH / tanH, halfW / (tanH * aspect));
-  LOOK.y = mobile ? -0.3 : -0.4;
+  LOOK.y = mobile ? -0.82 : -0.4;
   camera.position.set(0, LOOK.y + 0.35, dist);
   camera.lookAt(LOOK);
   camera.updateProjectionMatrix();
