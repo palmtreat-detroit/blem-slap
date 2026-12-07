@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=21';
+import { loadFemaleHead } from './femhead.js?v=23';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -490,7 +490,12 @@ function hairMaterial(isBun, under = false) {
         vec3 q = normalize(vHP - uHC), B = normalize(uHB);
         vec3 U = normalize(cross(B, abs(B.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), V = cross(B, U);
         float az = atan(dot(q, U), dot(q, V)), pol = acos(clamp(dot(q, B), -1.0, 1.0));
-        if (uUnder > 0.5) { if (vEdge < -0.09) discard; diffuseColor.rgb *= 0.6; } // under-layer: fills scan gaps past the edge
+        if (uUnder > 0.5) { // fill layer: the whole skull except the face, the ears and below the nape
+          vec3 dq = normalize(vHP - uHC);
+          vec3 e = vec3((abs(vHP.x) - 0.62) / 0.17, (vHP.y + 0.06) / 0.28, (vHP.z + 0.06) / 0.17);
+          if ((dq.z > 0.3 && vEdge < -0.09) || (dq.z > -0.45 && vEdge < -0.2) || length(e) < 0.8 || vHP.y < -0.7) discard;
+          diffuseColor.rgb *= 0.6;
+        }
         else if (uBun < 0.5) { // wispy hairline: individual strand tips break up the edge, thinning toward it
           float wisp = hn(vec2(az * 260.0, pol * 18.0)) * 0.7 + hn(vec2(az * 90.0, pol * 6.0)) * 0.3;
           if (vEdge < 0.05 * wisp) discard;
@@ -546,14 +551,15 @@ function buildFemaleHair(hp) {
     edge[i] = Math.min(p.y - hy, (eq - 1) * 0.3);
     keep[i] = edge[i] > -0.06 ? 1 : 0;
   }
+  sg.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1));
+  const full = sg.clone(); full.computeVertexNormals(); // whole skull, for the fill layer
   const idx = sg.index.array, ni = [];
   for (let t = 0; t < idx.length; t += 3) if (edge[idx[t]] > -0.12 || edge[idx[t + 1]] > -0.12 || edge[idx[t + 2]] > -0.12) ni.push(idx[t], idx[t + 1], idx[t + 2]);
-  sg.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1));
   sg.setIndex(ni); sg.computeVertexNormals();
   const capM = hairMaterial(false), cap = new THREE.Mesh(sg, capM);
   cap.raycast = () => {};
   // slightly smaller copy under it, reaching further past the hairline: no see-through gaps between strands
-  const underM = hairMaterial(false, true), under = new THREE.Mesh(sg, underM);
+  const underM = hairMaterial(false, true), under = new THREE.Mesh(full, underM);
   const UK = 0.988; under.scale.setScalar(UK); under.position.copy(C).multiplyScalar(1 - UK); under.raycast = () => {};
   // 4) bun: high on the crown, a little back
   const B = new THREE.Vector3(0, Math.sin(1.3), -Math.cos(1.3)).normalize();
