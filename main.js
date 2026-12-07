@@ -73,7 +73,7 @@ const hairU = {
   uStickM: { value: Array.from({ length: 24 }, () => new THREE.Matrix4()) },
   uStickI: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
   uZit: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uZitR: { value: 0.3 },
-  uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLipAmt: { value: 0 },
+  uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLidCol: { value: new THREE.Vector3(0.5, 0.3, 0.22) }, uLipAmt: { value: 0 },
 };
 const MAX_STICK = 24;
 
@@ -81,7 +81,7 @@ const MAX_STICK = 24;
 const ZONE_GLSL = /* glsl */`
   varying vec3 vDir; varying vec3 vRest; varying vec3 vHead;
   uniform vec3 uHair; uniform float uHL, uHLBack, uSide, uCheekSide, uCheekFront;
-  uniform float uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal; uniform vec3 uLipCol; uniform vec4 uLipBox;
+  uniform float uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal; uniform vec3 uLipCol, uLidCol; uniform vec4 uLipBox;
   uniform sampler2D uAtlas; uniform sampler2D uTat; uniform sampler2D uTat2; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
   float hsh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -108,7 +108,7 @@ const ZONE_GLSL = /* glsl */`
       hy = mix(hy, 0.2, smoothstep(1.36, 1.5, th));
       hy = mix(hy, -0.4, smoothstep(1.8, 2.25, th));
     }
-    hair = smoothstep(hy - 0.012, hy + 0.012, h.y + jit * 0.014);
+    hair = smoothstep(hy - 0.012 - 0.03 * uReal, hy + 0.012 + 0.03 * uReal, h.y + jit * (0.014 + 0.04 * uReal));
     // tapered: short at the edges and on the sides/nape, fuller on top; shells thin out before the head mesh ends
     float fade = smoothstep(hy, hy + 0.22, h.y);
     hairLen = hair * mix(0.2, 0.72, fade) * mix(0.4, 1.0, smoothstep(-0.1, 0.5, h.y)) * smoothstep(-0.28, -0.08, h.y);
@@ -129,7 +129,7 @@ const ZONE_GLSL = /* glsl */`
     float by = 0.265 + (0.035 + 0.03 * uStyle) * sin(t * 3.14159) - 0.02 * t;
     float thick = mix(0.034, 0.012, t) * uBrowK;
     brow = smoothstep(thick, thick * 0.4, abs(h.y - by + jit * 0.01)) * smoothstep(0.06, 0.1, ax) * (1.0 - smoothstep(0.47, 0.52, ax)) * smoothstep(0.5, 0.65, h.z);
-    if (uReal > 0.5) { hair = 0.0; hairLen = 0.0; brow = 0.0; } // scanned head: real hair/brows are in its texture
+    if (uReal > 0.5) { hairLen = 0.0; brow = 0.0; } // scanned head: real brows in its texture; hair only tints the bare scalp under her curls
   }
   // old-english face tattoo arched across the forehead, just above the brows
   float tatMask(){
@@ -212,6 +212,19 @@ function skinMaterial(map, color = SKIN_TINT) {
         {
           float hair, hairLen, beard, beardLen, brow, lips;
           zones(hair, hairLen, beard, beardLen, brow, lips);
+          // scanned head: lipstick only where the photo is actually lip (red), so it never bleeds past the lip line
+          #ifdef USE_MAP
+          if (uReal > 0.5) { // her texture's eye openings are dark socket texels; a closing lid stretches over them -> repaint as lid skin
+            vec2 eq = vec2((abs(vHead.x) - 0.23) / 0.15, (vHead.y - 0.12) / 0.085);
+            float lm = dot(sampledDiffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+            float sock = (1.0 - smoothstep(0.8, 1.0, length(eq))) * smoothstep(0.16, 0.05, lm);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(0.002)) * uLidCol, sock);
+            // hair texels left on the skin beside the face (sideburns/temples): matte curly hair, not glossy skin
+            float sideHair = smoothstep(0.42, 0.52, abs(vHead.x)) * smoothstep(0.09, 0.04, lm) * step(vHead.y, 0.45);
+            hair = max(hair, sideHair);
+          }
+          lips *= mix(1.0, smoothstep(2.4, 4.2, sampledDiffuseColor.r / max(sampledDiffuseColor.g, 0.002)), uReal);
+          #endif
           float n = hsh(floor(vHead * 260.0));
           vec3 scalp = uHair * (0.75 + 0.5 * n);
           // skin: subtle tone variation, warmer cheeks, darker lips
@@ -234,6 +247,13 @@ function skinMaterial(map, color = SKIN_TINT) {
             float st = vnoise(vec3(vHead.x * mix(110.0, 5.0, sk), vHead.y * mix(5.0, 110.0, sk), vHead.z * 4.0));
             scalp = uHair * (0.55 + 0.75 * st);
           }
+          if (uReal > 0.5) { // scan: tight curls, not combed streaks, with a soft kinky edge
+            float cu = vnoise(vHead * 55.0) * 0.6 + vnoise(vHead * 140.0) * 0.4;
+            scalp = uHair * (0.35 + 0.75 * cu);
+            // the scan's own hairline sits very high: bring a soft, curly edge down to just above the tattoo
+            hair = max(hair, smoothstep(0.44, 0.5, vHead.y + 0.03 * abs(vHead.x) + (cu - 0.5) * 0.06));
+            hair *= smoothstep(0.25, 0.6, cu + hair * 0.5);
+          }
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, hair * mix(0.8, 0.97, uStyle));
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, brow * 0.7);
           hairAmt = hair; beardAmt = max(beard, brow);
@@ -253,7 +273,10 @@ function skinMaterial(map, color = SKIN_TINT) {
           normal = normalize(normal + (pn * 0.13 + pn2 * 0.08) * (1.0 - stickAmt) * (1.0 - 0.55 * uBlush));
         }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor = mix(roughnessFactor, 0.16, lipAmt * uLipAmt); roughnessFactor = mix(roughnessFactor, 0.55, hairAmt * uStyle); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0)); { vec2 cq = vec2((abs(vHead.x) - 0.36) / 0.16, (vHead.y + 0.02) / 0.1); float glow = exp(-dot(cq, cq)) * smoothstep(0.4, 0.6, vHead.z); roughnessFactor = mix(roughnessFactor, mix(0.62, 0.3, glow), uBlush * (1.0 - lipAmt) * (1.0 - hairAmt)); roughnessFactor = mix(roughnessFactor, max(roughnessFactor, mix(0.72, 0.45, glow)), uReal * (1.0 - lipAmt)); }')
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt) * (1.0 - tatAmt * 0.85) * (1.0 - stbAmt * 0.6); material.specularColor *= (1.0 - tatAmt * 0.5) * (1.0 - stbAmt * 0.35); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; }');
+      // scanned head: the coloured rim lights sit behind her; let them only graze the silhouette, not the front of the nose/chin
+      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
+        'getDirectionalLightInfo( directionalLight, directLight );\n{ float back = smoothstep(0.05, -0.35, directLight.direction.z); float edge = (1.0 - smoothstep(0.2, 0.55, normalize(vDir).z)) * smoothstep(0.3, 0.7, 1.0 - dot(geometryNormal, geometryViewDir)); directLight.color *= mix(1.0, mix(0.08, 1.0, edge), back * uReal); }'))
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt) * (1.0 - tatAmt * 0.85) * (1.0 - stbAmt * 0.6); material.specularColor *= (1.0 - tatAmt * 0.5) * (1.0 - stbAmt * 0.35); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * mix(0.6, 0.97, uReal); material.sheenColor *= 1.0 - hm * uReal; material.specularF90 *= 1.0 - hm * 0.95 * uReal; material.roughness = mix(material.roughness, 0.95, hm * uReal); }');
   };
   return m;
 }
@@ -418,7 +441,8 @@ async function buildFemaleRig() {
   const f = F.face, g = f.geometry, pos = g.attributes.position, n = pos.count;
   f.material = skinMaterial(F.headMap, 0xffffff);
   f.material.normalMap = F.normalMap; f.material.normalScale.set(0.55, 0.55);
-  f.material.sheen = 0.12; f.material.clearcoat = 0.01; f.material.specularIntensity = 0.6;
+  // the scan's nose/chin are tight convex spots: strong env/spec there read as a pink plastic patch
+  f.material.sheen = 0.06; f.material.clearcoat = 0.01; f.material.specularIntensity = 0.4; f.material.envMapIntensity = 0.35;
   // head space == her local space (baked in femhead.js)
   const box = new THREE.Box3().setFromBufferAttribute(pos);
   const cC = new THREE.Vector3(0, 0.17, (box.min.z + box.max.z) / 2 - 0.05);
@@ -431,7 +455,7 @@ async function buildFemaleRig() {
   const lb = F.lipBox, lc = lb.getCenter(new THREE.Vector3()), ls = lb.getSize(new THREE.Vector3());
   femRig = { root: F.root, face: f, M: f.morphTargetDictionary, eyeL: F.eyeL, eyeR: F.eyeR, eyeRest: { L: F.eyeL.rotation.clone(), R: F.eyeR.rotation.clone() },
     toHeadM: new THREE.Matrix4(), cranC: cC, radii: rad, headBox: box, sideNeg: F.sideNeg, eyeMeshes: F.eyeMeshes, real: true,
-    hp: pos.array, skinAvg: F.skinAvg, lipAt: [lc.x + ls.x * 0.17, lb.min.y + ls.y * 0.3, lb.max.z], lip: new THREE.Vector4(lc.x, lc.y, ls.x * 0.55, ls.y * 0.6), parts: F };
+    hp: pos.array, skinAvg: F.skinAvg, lipAt: [lc.x + ls.x * 0.17, lb.min.y + ls.y * 0.3, lb.max.z], lip: new THREE.Vector4(lc.x, lc.y, ls.x * 0.5, ls.y * 0.5), parts: F };
   return femRig;
 }
 function setRig(r) {
@@ -516,12 +540,14 @@ function applyRealLook(T, S) {
   R.face.material.color.setRGB(tgt.r / lin(avg[0]), tgt.g / lin(avg[1]), tgt.b / lin(avg[2]), THREE.LinearSRGBColorSpace);
   // hair/brow-dark parts of the texture only partly follow the tone
   const hk = new THREE.Color().lerpColors(new THREE.Color(1, 1, 1), R.face.material.color, 0.45);
-  for (const m of [R.parts.vol, R.parts.hair]) m.material.color.copy(hk).multiplyScalar((cur.tone === 'light' ? 0.75 : 1) * (m === R.parts.vol ? 0.7 : 1));
+  for (const m of [R.parts.vol, R.parts.hair]) m.material.color.setScalar(0.9); // her curls keep their own colour whatever the skin tone
   R.parts.mouth.material.color.copy(hk);
   hairU.uReal.value = 1; hairU.uLipBox.value.copy(R.lip);
+  hairU.uLidCol.value.set(...avg.map((c) => Math.pow(c, 2.2) * 0.8)); // lids: a touch darker than her cheeks
   hairU.uStyle.value = 1; hairU.uStub.value = 0; hairU.uBrowK.value = 0; hairU.uLipAmt.value = 0.55;
+  hairU.uHair.value.set(cur.tone === 'light' ? 0x1e130b : 0x140d08); // laid edges blending the scalp into her curls
   hairU.uLipCol.value.set({ deep: 0x6e2c2c, tan: 0x9a4446, light: 0xb65a64 }[cur.tone]);
-  hairU.uBlush.value = 1;
+  hairU.uBlush.value = 0; // her scan already has natural colour; painted blush read as a dark band across the lower face
   hairU.uTat2.value?.dispose(); hairU.uTat2.value = buildFaceMarks('f', true);
   buildBody(S);
   buildAccessories({ ...S, ownHoops: true, lipAt: R.lipAt }, T, R.hp);
@@ -1134,7 +1160,7 @@ function stickOn(hit, name) {
   for (const z of [...zits]) if (z.p.distanceTo(c) < size * 0.45 + 0.02 / faceScale()) { removeZit(z); covered++; }
   return covered;
 }
-window.__dbg = { stickers, hairU, camera, scene, head, bust, get face() { return face; }, get braidG() { return braidG; } };
+window.__dbg = { hold: null, stickers, hairU, camera, scene, head, bust, get face() { return face; }, get braidG() { return braidG; } };
 function syncStickers() {
   hairU.uStickN.value = stickers.length;
   stickers.forEach((st, i) => {
@@ -1365,7 +1391,8 @@ addEventListener('resize', () => { resize(); drawSpatter(); }); resize();
 const clock = new THREE.Clock();
 let nextBlink = 2;
 // idle life: occasional wink at the viewer, little glances around; head + eyes follow a dragged patch
-let wink = 0, winkSide = 1, nextWink = 6, nextGlance = 1.5;
+// the wink is a little scene: eyes find you, head tilts, a lopsided smirk builds, slow wink + hold, smirk lingers
+let winkT = -1, winkSide = 1, nextWink = 6, nextGlance = 1.5, wLead = 0, wTilt = 0;
 const glance = { x: 0, y: 0 }, look = { x: 0, y: 0 };
 const morph = (name, v) => { const i = M[name]; if (i !== undefined) face.morphTargetInfluences[i] = THREE.MathUtils.clamp(v, 0, 1); };
 // which ARKit side (L/R) sits at screen-left (-x) — set once after load
@@ -1388,22 +1415,28 @@ function tick() {
     glance.x = atYou ? 0 : rand(-0.32, 0.32); glance.y = atYou ? 0 : rand(-0.12, 0.14);
     nextGlance = rand(1.2, 3.8);
   }
-  const lx = drag ? pointer.x * 0.9 : glance.x + pointer.x * 0.12, ly = drag ? pointer.y * 0.7 : glance.y + pointer.y * 0.08;
+  let lx = drag ? pointer.x * 0.9 : glance.x + pointer.x * 0.12, ly = drag ? pointer.y * 0.7 : glance.y + pointer.y * 0.08;
+  lx *= 1 - wLead; ly *= 1 - wLead; // during a wink she looks right at you
   look.x += (lx - look.x) * Math.min(1, dt * (drag ? 10 : 7)); look.y += (ly - look.y) * Math.min(1, dt * (drag ? 10 : 7));
   const hTurn = drag ? 0.38 : 0.12; // the head turns to follow, the eyes do the rest
-  headPivot.rotation.set(pitch * 0.6 + spin.x + Math.sin(t * 1.1) * 0.015 - look.y * hTurn * 0.7, spin.y + look.x * hTurn, spin.z + Math.sin(t * 0.7) * 0.02);
+  headPivot.rotation.set(pitch * 0.6 + spin.x + Math.sin(t * 1.1) * 0.015 - look.y * hTurn * 0.7 + wTilt * 0.05, spin.y + look.x * hTurn - winkSide * wTilt * 0.04, spin.z + Math.sin(t * 0.7) * 0.02 - winkSide * wTilt * 0.09);
   squashV += (-140 * squash - 9 * squashV) * dt; squash += squashV * dt;
   head.scale.set(1 - squash * 0.03, 1 + squash * 0.04, 1 - squash * 0.015);
 
   if (face) {
     nextBlink -= dt;
-    if (nextBlink < 0) { blink = 1; nextBlink = rand(2.2, 5); if (Math.random() < 0.15) nextBlink = 0.25; }
+    if (nextBlink < 0 && winkT < 0) { blink = 1; nextBlink = rand(2.2, 5); if (Math.random() < 0.15) nextBlink = 0.25; }
     blink = Math.max(0, blink - dt * 7);
     const b = Math.sin(blink * Math.PI);
     nextWink -= dt;
-    if (nextWink < 0 && !drag && grimace < 0.1) { wink = 1; winkSide = Math.random() < 0.5 ? -1 : 1; nextWink = rand(9, 18); }
-    wink = Math.max(0, wink - dt * 1.7);
-    const w = Math.pow(Math.sin(wink * Math.PI), 0.5); // snaps shut, holds a beat, opens
+    if (nextWink < 0 && winkT < 0 && !drag && grimace < 0.1) { winkT = 0; winkSide = Math.random() < 0.5 ? -1 : 1; nextWink = rand(9, 18); nextGlance = 2.4; }
+    if (winkT >= 0) { winkT += dt / 1.25; if (winkT > 1 || drag || grimace > 0.3) winkT = -1; }
+    const ph = Math.max(0, winkT);
+    // staggered so it reads as one gesture, not parts in lockstep: smirk + eye contact lead, the head tilt follows,
+    // the lid flicks shut fast, holds a beat, opens a little slower; the smirk is the last thing to go
+    wLead = winkT < 0 ? Math.max(0, wLead - dt * 4) : smooth(0, 0.18, ph) * (1 - smooth(0.7, 1, ph));
+    wTilt = winkT < 0 ? Math.max(0, wTilt - dt * 4) : smooth(0.06, 0.34, ph) * (1 - smooth(0.6, 0.95, ph));
+    const w = winkT < 0 ? 0 : smooth(0.16, 0.25, ph) * (1 - smooth(0.42, 0.56, ph));
     grimace = Math.max(0, grimace - dt * 1.3);
     const g = Math.min(1, grimace);
     const F = cur.sex === 'f' ? 1 : 0; // her resting face: open eyes, lifted brows, soft smile
@@ -1412,19 +1445,22 @@ function tick() {
       const s = Math.min(1, e.squint);
       const k = e.side < 0 ? SIDE_NEG : (SIDE_NEG === 'L' ? 'R' : 'L');
       const wk = e.side === winkSide ? w : 0;
-      morph('eyeBlink_' + k, Math.max(b, s * 0.95, wk, (0.14 - F * 0.04) - worry * 0.14));
-      morph('eyeSquint_' + k, 0.32 - F * 0.2 + s * 0.7);
-      morph('cheekSquint_' + k, 0.1 + F * 0.08 + s * 0.9 + wk * 0.6);
-      morph('browDown_' + k, 0.15 - F * 0.15 + s * 0.9 - worry * 0.15);
+      const close = Math.max(b, s * 0.95, wk, (0.14 - F * 0.04) - worry * 0.14);
+      morph('eyeBlink_' + k, close);
+      if (rig?.real) (e.side > 0 ? eyeL : eyeR).visible = close < 0.8; // her eyeball cap pokes through the shut scanned lids
+      const wSide = e.side === winkSide ? 1 : 0, wOther = 1 - wSide;
+      morph('eyeSquint_' + k, 0.32 - F * 0.2 + s * 0.7 + wLead * (wOther * 0.3 + wSide * 0.2)); // the open eye goes a little sultry
+      morph('cheekSquint_' + k, 0.1 + F * 0.08 + s * 0.9 + wk * 0.55 + wLead * wSide * 0.25);
+      morph('browDown_' + k, 0.15 - F * 0.15 + s * 0.9 - worry * 0.15 + wk * 0.3);
       morph('noseSneer_' + k, s * 0.7);
       morph('eyeWide_' + k, worry * 0.45);
-      morph('browOuterUp_' + k, worry * 0.2 + F * 0.22);
+      morph('browOuterUp_' + k, worry * 0.2 + F * 0.22 + wLead * wOther * 0.45); // the other brow arches
       const towards = (grimaceDir === e.side) ? 1 : 0.55;
       morph('mouthStretch_' + k, g * 0.7 * towards);
       morph('mouthUpperUp_' + k, g * 0.55 * towards);
       morph('mouthFrown_' + k, g * 0.35 + worry * 0.35);
-      morph('mouthSmile_' + k, (k === 'R' ? 0.2 : 0.1 + F * 0.12) * (1 - g) + w * (e.side === winkSide ? 0.55 : 0.2));
-      morph('mouthPress_' + k, 0.04 * (1 - g) * (1 - F));
+      morph('mouthSmile_' + k, (k === 'R' ? 0.2 : 0.1 + F * 0.12) * (1 - g) + wLead * (wSide ? 0.6 : 0.12)); // lopsided smirk
+      morph('mouthPress_' + k, 0.04 * (1 - g) * (1 - F) + wLead * 0.15);
       morph('mouthRollLower_' + k, 0);
     }
     morph('browInnerUp', worry * 0.85);
@@ -1432,6 +1468,7 @@ function tick() {
     morph('mouthShrugLower', (0.12 - F * 0.09) * (1 - g));
     morph('mouthRollLower', (0.1 - F * 0.1) * (1 - g));
     morph('mouthFunnel', worry * 0.12);
+    if (window.__dbg?.hold) window.__dbg.hold(morph); // debug: pin an expression
     // eyes track the patch while dragging, otherwise drift toward the cursor
     const gx = look.x * (drag ? 0.45 : 0.8) - yaw * 0.35;
     const gy = look.y * (drag ? 0.5 : 0.9);

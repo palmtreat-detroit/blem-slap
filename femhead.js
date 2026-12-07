@@ -23,6 +23,55 @@ async function texSampler(url) { // small CPU copy of the colour map, for classi
   return (u, v) => { const x = Math.min(W - 1, Math.max(0, Math.floor(u * W))), y = Math.min(W - 1, Math.max(0, Math.floor((1 - v) * W))), i = (y * W + x) * 4; return [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]; };
 }
 
+// Her curls: the scan's hair volume plus a stack of "fur" shells pushed out along the normal. Each shell keeps
+// fewer, smaller curl clumps (3D noise in head space), so the silhouette breaks up into soft coils instead of a helmet.
+const SHELLS = 10, SHELL_DEPTH = 0.07;
+const CURL_GLSL = /* glsl */`
+  varying vec3 vHP; uniform float uShell;
+  float ch(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+  float cn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+    return mix(mix(mix(ch(i), ch(i+vec3(1,0,0)), f.x), mix(ch(i+vec3(0,1,0)), ch(i+vec3(1,1,0)), f.x), f.y),
+               mix(mix(ch(i+vec3(0,0,1)), ch(i+vec3(1,0,1)), f.x), mix(ch(i+vec3(0,1,1)), ch(i+vec3(1,1,1)), f.x), f.y), f.z); }
+  float curls(vec3 p){ return cn(p * 26.0) * 0.6 + cn(p * 70.0 + 5.3) * 0.4; }
+`;
+function curlMaterial(map, normalMap, shell) {
+  const m = new THREE.MeshPhysicalMaterial({ map, normalMap, normalScale: new THREE.Vector2(1, 1), roughness: 0.85, envMapIntensity: 0.25,
+    sheen: 0.5, sheenRoughness: 0.55, sheenColor: new THREE.Color(0x6a4a34), side: shell ? THREE.FrontSide : THREE.DoubleSide });
+  m.userData.shell = shell;
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uShell = { value: shell };
+    s.vertexShader = 'uniform float uShell; varying vec3 vHP;\n' + s.vertexShader.replace('#include <begin_vertex>',
+      `#include <begin_vertex>
+      vHP = position;
+      transformed += normalize(objectNormal) * uShell * ${SHELL_DEPTH.toFixed(3)} * (0.75 + 0.5 * fract(sin(dot(floor(position * 30.0), vec3(12.9, 78.2, 37.7))) * 4375.5));`);
+    s.fragmentShader = CURL_GLSL + s.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float cv = curls(vHP);
+        { // a few volume triangles carry bare-scalp texels at the hairline: pull them down to hair brightness/colour
+          float lm = dot(sampledDiffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          if (lm > 0.14) discard; // the painted scalp underneath shows through instead of pale fragments
+          float k = smoothstep(0.08, 0.14, lm);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(0.001)) * vec3(0.06, 0.04, 0.028), k);
+        }
+        if (uShell > 0.0 && cv < 0.32 + uShell * 0.5) discard;   // clumps thin out toward the tips
+        diffuseColor.rgb *= mix(0.75, 1.15, uShell) * mix(0.85, 1.1, cv); // self-shadowed roots, lit tips`);
+  };
+  m.customProgramCacheKey = () => 'curl' + (shell > 0 ? 1 : 0);
+  return m;
+}
+function buildCurls(geo, map, normalMap) {
+  const vol = new THREE.Mesh(geo, curlMaterial(map, normalMap, 0));
+  for (let i = 1; i <= SHELLS; i++) {
+    const s = new THREE.Mesh(geo, curlMaterial(map, normalMap, i / SHELLS));
+    s.renderOrder = i; s.raycast = () => {};
+    vol.add(s);
+  }
+  // one colour for the whole stack (main.js sets vol.material.color)
+  const shells = vol.children.map((c) => c.material);
+  vol.onBeforeRender = () => { for (const m of shells) m.color.copy(vol.material.color); };
+  return vol;
+}
+
 export async function loadFemaleHead() {
   const [fbx, texAt] = await Promise.all([new FBXLoader().loadAsync(BASE + 'head.fbx'), texSampler(BASE + 'head_color.jpg')]);
   fbx.updateMatrixWorld(true);
@@ -85,7 +134,8 @@ export async function loadFemaleHead() {
         const u = (UV.getX(t) + UV.getX(t + 1) + UV.getX(t + 2)) / 3, v = (UV.getY(t) + UV.getY(t + 1) + UV.getY(t + 2)) / 3;
         const [r, gg, b] = texAt(u, v), lum = 0.3 * r + 0.59 * gg + 0.11 * b;
         toH(hv.set(cx, cy, cz));
-        const faceOval = hv.z > 0.2 && Math.abs(hv.x) < 0.6 && hv.y < 0.5;
+        // brows stay skin; dark texels past them (temples/sideburns) are hair, or they render as glossy dark slabs
+        const faceOval = hv.z > 0.2 && Math.abs(hv.x) < 0.48 && hv.y < 0.5;
         const ear = Math.abs(Math.abs(hv.x) - 0.66) < 0.14 && hv.y > -0.35 && hv.y < 0.25 && hv.z > -0.35 && hv.z < 0.25;
         if (lum < 0.3 && !faceOval && !ear) parts.vol.push(t); else parts.skin.push(t);
       }
@@ -136,12 +186,13 @@ export async function loadFemaleHead() {
   lashes.morphTargetInfluences = face.morphTargetInfluences; lashes.morphTargetDictionary = morphDict;
   face.add(lashes);
 
+  // the source's stray hair cards read as stringy black ribbons in this lighting: kept for reference, never shown
   const hair = new THREE.Mesh(build(parts.hair, false), new THREE.MeshStandardMaterial({ map: opaMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 }));
-  face.add(hair);
+  hair.visible = false; face.add(hair);
 
   const mouth = new THREE.Mesh(build(parts.mouth, false), new THREE.MeshStandardMaterial({ map: headMap, roughness: 0.4 }));
   face.add(mouth);
-  const vol = new THREE.Mesh(build(parts.vol, false), new THREE.MeshStandardMaterial({ map: headMap, roughness: 1, envMapIntensity: 0.3, side: THREE.DoubleSide }));
+  const vol = buildCurls(build(parts.vol, false), headMap, normalMap);
   face.add(vol);
 
   // average cheek colour (sRGB) of the texture, so skin tones can be remapped from it
@@ -151,10 +202,14 @@ export async function loadFemaleHead() {
     if (x > 0.28 && x < 0.48 && y > -0.3 && y < -0.05 && z > 0.4) { const c = texAt(fu.getX(i), fu.getY(i)); acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]; na++; }
   }
   const skinAvg = acc.map((v) => v / Math.max(1, na));
-  // lips: where mouthPucker pushes hardest
-  const pk = morphDict.mouthPucker, pa = fg.morphAttributes.position[pk], lipBox = new THREE.Box3(); let pmax = 0;
-  for (let i = 0; i < pa.count; i++) pmax = Math.max(pmax, Math.hypot(pa.getX(i), pa.getY(i), pa.getZ(i)));
-  for (let i = 0; i < pa.count; i++) if (Math.hypot(pa.getX(i), pa.getY(i), pa.getZ(i)) > pmax * 0.45 && fp.getZ(i) > 0.4) lipBox.expandByPoint(tmp.fromBufferAttribute(fp, i));
+  // lips: the clearly red texels below the nose (pucker also drags the cheeks, so it made the tint mask far too big)
+  const lipBox = new THREE.Box3();
+  for (let i = 0; i < fp.count; i++) {
+    const x = fp.getX(i), y = fp.getY(i), z = fp.getZ(i);
+    if (z < 0.45 || Math.abs(x) > 0.35 || y > -0.2 || y < -0.65) continue;
+    const c = texAt(fu.getX(i), fu.getY(i));
+    if (c[0] / Math.max(1e-3, c[1]) > 1.85) lipBox.expandByPoint(tmp.fromBufferAttribute(fp, i));
+  }
 
   const mkEye = (tris, c) => {
     const pivot = toH(c.clone()); pivot.z -= 0.115; // centre of the eyeball sits behind the visible cap
