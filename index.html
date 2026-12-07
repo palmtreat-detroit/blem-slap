@@ -133,6 +133,8 @@
   .confetti { position:fixed; top:-20px; width:10px; height:16px; z-index:29; pointer-events:none; border:2px solid var(--ink);
     animation:fall var(--d) cubic-bezier(.3,.6,.6,1) forwards; }
   @keyframes fall { to { transform:translate(var(--x), 110vh) rotate(720deg); } }
+  .hint::after { content:' ↓'; }
+  @media (min-width:761px) and (min-aspect-ratio:1/1) { .hint::before { content:'← '; } .hint::after { content:' →'; } }
   .credit { position:fixed; right:10px; bottom:6px; z-index:2; font:10px/1.2 system-ui, sans-serif; color:rgba(255,255,255,.55); pointer-events:none; }
   @media (max-width:760px), (max-aspect-ratio:1/1) { .credit { display:none; } }
 </style>
@@ -176,7 +178,7 @@
 <div class="rail" id="railL"></div>
 <div class="rail" id="railR"></div>
 <img id="ghost" alt="" />
-<div class="hint" id="hint">DRAG A PATCH ONTO HIS FACE ↓</div>
+<div class="hint" id="hint">DRAG A PATCH ONTO HIS FACE</div>
 
 <div class="plate">
   <div class="p1">PLAYER 1 · SIGNED ARTIST</div>
@@ -186,6 +188,6 @@
 <div id="win"><div class="stamp">BLEMISHES<br>SUCCESSFULLY<br><em>INKED</em></div></div>
 
 <div class="credit">Concept demo · heads: three.js “facecap” example (Bannaflak) · Microsoft Rocketbox (MIT)</div>
-<script type="module" src="./main.js?v=19"></script>
+<script type="module" src="./main.js?v=21"></script>
 </body>
 </html>

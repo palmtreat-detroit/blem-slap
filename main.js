@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=19';
+import { loadFemaleHead } from './femhead.js?v=21';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -473,15 +473,15 @@ async function buildFemaleRig() {
 // cranium), so the scalp is an ellipsoid fitted to the upper skull, pulled down onto the skin near the hairline
 // so it never floats or clips, with streaks combed toward the bun. Cheap: two meshes, no shells.
 const HAIR_GLSL = /* glsl */`
-  varying vec3 vHP; varying float vEdge; uniform vec3 uHC, uHB; uniform float uBun;
+  varying vec3 vHP; varying float vEdge; uniform vec3 uHC, uHB; uniform float uBun, uUnder;
   float hh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float hn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
     return mix(mix(hh(i), hh(i + vec2(1, 0)), f.x), mix(hh(i + vec2(0, 1)), hh(i + vec2(1, 1)), f.x), f.y); }
 `;
-function hairMaterial(isBun) {
+function hairMaterial(isBun, under = false) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0x15100c, roughness: 0.9, sheen: 0.25, sheenRoughness: 0.8, sheenColor: new THREE.Color(0x5a3c2a),
     specularIntensity: 0.12, envMapIntensity: 0.04 }); // matte, natural hair
-  m.userData.u = { uHC: { value: new THREE.Vector3() }, uHB: { value: new THREE.Vector3(0, 1, 0) }, uBun: { value: isBun ? 1 : 0 } };
+  m.userData.u = { uHC: { value: new THREE.Vector3() }, uHB: { value: new THREE.Vector3(0, 1, 0) }, uBun: { value: isBun ? 1 : 0 }, uUnder: { value: under ? 1 : 0 } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, m.userData.u);
     sh.vertexShader = 'attribute float aEdge; varying vec3 vHP; varying float vEdge;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHP = position; vEdge = aEdge;');
@@ -490,7 +490,8 @@ function hairMaterial(isBun) {
         vec3 q = normalize(vHP - uHC), B = normalize(uHB);
         vec3 U = normalize(cross(B, abs(B.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), V = cross(B, U);
         float az = atan(dot(q, U), dot(q, V)), pol = acos(clamp(dot(q, B), -1.0, 1.0));
-        if (uBun < 0.5) { // wispy hairline: individual strand tips break up the edge, thinning toward it
+        if (uUnder > 0.5) { if (vEdge < -0.09) discard; diffuseColor.rgb *= 0.6; } // under-layer: fills scan gaps past the edge
+        else if (uBun < 0.5) { // wispy hairline: individual strand tips break up the edge, thinning toward it
           float wisp = hn(vec2(az * 260.0, pol * 18.0)) * 0.7 + hn(vec2(az * 90.0, pol * 6.0)) * 0.3;
           if (vEdge < 0.05 * wisp) discard;
           diffuseColor.rgb *= mix(1.25, 1.0, smoothstep(0.0, 0.06, vEdge)); // thinner = a touch lighter at the edge
@@ -502,7 +503,7 @@ function hairMaterial(isBun) {
         if (uBun > 0.5) diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(0.0, 0.5, abs(sin(az * 2.5 + pol * 4.5)))); // grooves between the twists
       }`);
   };
-  m.customProgramCacheKey = () => 'hair' + (isBun ? 'b' : 'c');
+  m.customProgramCacheKey = () => 'hair' + (isBun ? 'b' : 'c') + (under ? 'u' : '');
   return m;
 }
 function buildFemaleHair(hp) {
@@ -546,11 +547,14 @@ function buildFemaleHair(hp) {
     keep[i] = edge[i] > -0.06 ? 1 : 0;
   }
   const idx = sg.index.array, ni = [];
-  for (let t = 0; t < idx.length; t += 3) if (keep[idx[t]] || keep[idx[t + 1]] || keep[idx[t + 2]]) ni.push(idx[t], idx[t + 1], idx[t + 2]);
+  for (let t = 0; t < idx.length; t += 3) if (edge[idx[t]] > -0.12 || edge[idx[t + 1]] > -0.12 || edge[idx[t + 2]] > -0.12) ni.push(idx[t], idx[t + 1], idx[t + 2]);
   sg.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1));
   sg.setIndex(ni); sg.computeVertexNormals();
   const capM = hairMaterial(false), cap = new THREE.Mesh(sg, capM);
   cap.raycast = () => {};
+  // slightly smaller copy under it, reaching further past the hairline: no see-through gaps between strands
+  const underM = hairMaterial(false, true), under = new THREE.Mesh(sg, underM);
+  const UK = 0.988; under.scale.setScalar(UK); under.position.copy(C).multiplyScalar(1 - UK); under.raycast = () => {};
   // 4) bun: high on the crown, a little back
   const B = new THREE.Vector3(0, Math.sin(1.3), -Math.cos(1.3)).normalize();
   let rTop = 0; { const q = B.clone().multiply(RAD); rTop = q.length(); }
@@ -558,15 +562,15 @@ function buildFemaleHair(hp) {
   const bg = new THREE.SphereGeometry(bunR, 48, 32); bg.scale(1.08, 0.82, 1.08);
   bg.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B)); bg.translate(bunC.x, bunC.y, bunC.z);
   const bunM = hairMaterial(true), bun = new THREE.Mesh(bg, bunM); bun.raycast = () => {};
-  for (const m of [capM, bunM]) { m.userData.u.uHC.value.copy(m === bunM ? bunC : C); m.userData.u.uHB.value.copy(B); }
+  for (const m of [capM, underM, bunM]) { m.userData.u.uHC.value.copy(m === bunM ? bunC : C); m.userData.u.uHB.value.copy(B); }
   // gold cuff where the bun meets the head
   const cuff = new THREE.Mesh(new THREE.TorusGeometry(bunR * 0.62, 0.022, 12, 48),
     new THREE.MeshPhysicalMaterial({ color: GOLD, metalness: 1, roughness: 0.18, clearcoat: 0.6, envMapIntensity: 2.2 }));
   cuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), B);
   cuff.position.copy(C).addScaledVector(B, rTop + OFF + 0.01); cuff.raycast = () => {};
-  const group = new THREE.Group(); group.add(cap, bun, cuff);
+  const group = new THREE.Group(); group.add(under, cap, bun, cuff);
   window.__dbg.femHair = { C, RAD, B, bunC };
-  return { group, mats: [capM, bunM] };
+  return { group, mats: [capM, underM, bunM] };
 }
 function setRig(r) {
   if (rig === r) return;
@@ -640,7 +644,7 @@ async function applyLook() {
   buildBody(S);
   buildAccessories(S, T, c.hp);
   buildBraids(T, c.hp);
-  const hint = document.getElementById('hint'); if (hint) hint.textContent = `DRAG A PATCH ONTO ${cur.sex === 'f' ? 'HER' : 'HIS'} FACE ↓`;
+  const hint = document.getElementById('hint'); if (hint) hint.textContent = `DRAG A PATCH ONTO ${cur.sex === 'f' ? 'HER' : 'HIS'} FACE`;
   if (document.getElementById('zitBtn').classList.contains('on')) spawnZits();
 }
 function applyRealLook(T, S) {
@@ -664,7 +668,7 @@ function applyRealLook(T, S) {
   buildBody(S);
   buildAccessories({ ...S, ownHoops: true, lipAt: R.lipAt }, T, R.hp);
   buildBraids(T, R.hp, true);
-  const hint = document.getElementById('hint'); if (hint) hint.textContent = 'DRAG A PATCH ONTO HER FACE ↓';
+  const hint = document.getElementById('hint'); if (hint) hint.textContent = 'DRAG A PATCH ONTO HER FACE';
   if (document.getElementById('zitBtn').classList.contains('on')) spawnZits();
 }
 
