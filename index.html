@@ -108,6 +108,31 @@
     .looks { top:12px; left:10px; gap:5px; } .sw { width:22px; height:22px; border-width:2px; } .sex .btn { font-size:12px; padding:3px 7px 1px; } .pk { position:fixed; top:12px; right:10px; flex-direction:column; align-items:stretch; gap:5px; } .pk .btn { font-size:11px; padding:3px 6px 1px; }
     #zitHud { top:auto; bottom:calc(min(15vw,62px) + 40px); left:10px; font-size:16px; }
   }
+  /* --- decluttered desktop layout --- */
+  @media (min-width:761px) and (min-aspect-ratio:1/1) {
+    .rail { gap:6px; padding:12px 9px; border-radius:18px; }
+    .patch { width:clamp(48px, 7.4vh, 66px); height:clamp(48px, 7.4vh, 66px); }
+    #railL { left:18px; } #railR { right:18px; }
+    .looks { top:14px; left:14px; gap:8px; }
+    .sw { width:26px; height:26px; }
+    .plate { left:18px; bottom:14px; min-width:0; width:260px; padding:6px 16px 8px; box-shadow:4px 4px 0 var(--hot); }
+    .plate .name { font-size:22px; }
+    .hint { right:auto; left:50%; bottom:22px; transform:translateX(-50%); animation-name:bobC; font-size:18px; }
+    #zitHud { top:auto; bottom:60px; left:50%; transform:translateX(-50%); font-size:18px; }
+    .credit { bottom:4px; }
+  }
+  .stats { grid-template-columns:auto 1fr auto; }
+  .stats b { font-family:Bangers; font-weight:normal; color:var(--sun); font-size:13px; letter-spacing:1px; }
+  #win { position:fixed; inset:0; z-index:30; display:grid; place-items:center; pointer-events:none; opacity:0; }
+  #win.show { animation:winIn 2.9s ease forwards; }
+  #win .stamp { font-family:Bangers; text-align:center; line-height:.92; font-size:clamp(34px,6.2vw,78px); letter-spacing:3px; color:#fff;
+    -webkit-text-stroke:3px var(--ink); text-shadow:5px 5px 0 var(--ink), 9px 9px 0 var(--hot); transform:rotate(-6deg);
+    background:radial-gradient(closest-side, rgba(13,10,18,.55), transparent); padding:40px 60px; }
+  #win .stamp em { font-style:normal; color:var(--sun); font-size:1.35em; }
+  @keyframes winIn { 0% { opacity:0; transform:scale(2.4); } 12% { opacity:1; transform:scale(.92); } 18% { transform:scale(1.04); } 24%,82% { opacity:1; transform:scale(1); } 100% { opacity:0; transform:scale(1.1); } }
+  .confetti { position:fixed; top:-20px; width:10px; height:16px; z-index:29; pointer-events:none; border:2px solid var(--ink);
+    animation:fall var(--d) cubic-bezier(.3,.6,.6,1) forwards; }
+  @keyframes fall { to { transform:translate(var(--x), 110vh) rotate(720deg); } }
   .credit { position:fixed; right:10px; bottom:6px; z-index:2; font:10px/1.2 system-ui, sans-serif; color:rgba(255,255,255,.55); pointer-events:none; }
   @media (max-width:760px), (max-aspect-ratio:1/1) { .credit { display:none; } }
 </style>
@@ -124,6 +149,7 @@
 
 <header><div class="logo"><img src="brand/blemink-logo.png" alt="BlemInk"><span>SLAP</span></div><div class="sub">· SELECT YOUR PATCH ·</div></header>
 <div class="looks">
+  <div class="row">
   <div class="row" id="tones">
     <button class="sw on" data-tone="deep" style="background:#5a3426" title="Deep skin tone"></button>
     <button class="sw" data-tone="tan" style="background:#a8714f" title="Tan skin tone"></button>
@@ -132,6 +158,7 @@
   <div class="row sex" id="sexes">
     <button class="btn on" data-sex="m" title="Male">M</button>
     <button class="btn" data-sex="f" title="Female">F</button>
+  </div>
   </div>
   <div class="row pk" id="packs">
     <button class="btn on" data-pack="street" title="Street pack">STREET</button>
@@ -154,14 +181,11 @@
 <div class="plate">
   <div class="p1">PLAYER 1 · SIGNED ARTIST</div>
   <div class="name">THE PLACEHOLDER</div>
-  <div class="stats">
-    <span>DRIP</span><div class="bar"><i style="width:82%"></i></div>
-    <span>FLOW</span><div class="bar"><i style="width:74%"></i></div>
-    <span>PATCHED</span><div class="bar"><i id="patchBar" style="width:4%"></i></div>
-  </div>
+  <div class="stats"><span>PATCHED</span><div class="bar"><i id="patchBar" style="width:3%"></i></div><b id="patchN">0/10</b></div>
 </div>
+<div id="win"><div class="stamp">BLEMISHES<br>SUCCESSFULLY<br><em>INKED</em></div></div>
 
 <div class="credit">Concept demo · heads: three.js “facecap” example (Bannaflak) · Microsoft Rocketbox (MIT)</div>
-<script type="module" src="./main.js"></script>
+<script type="module" src="./main.js?v=12"></script>
 </body>
 </html>
