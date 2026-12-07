@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Blem Slap Station</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&display=swap" rel="stylesheet" />
+<style>
+  :root { --ink:#0d0a12; --hot:#ff3da8; --sun:#ffc531; --cyan:#3fe0ff; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#1a0b24; color:#fff; font-family:Anton, Impact, sans-serif; user-select:none; -webkit-user-select:none; touch-action:none; }
+  #bg { position:fixed; inset:0; overflow:hidden;
+    background:
+      radial-gradient(ellipse 60% 55% at 50% 46%, rgba(255,220,150,.55), transparent 70%),
+      linear-gradient(180deg, #2b0f45 0%, #7a1f6b 38%, #ff5a5f 68%, #ffb347 100%); }
+  #bg::before { content:""; position:absolute; inset:-50%; background:
+      repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,.07) 0 6deg, transparent 6deg 18deg);
+      animation:spin 90s linear infinite; }
+  #bg::after { content:""; position:absolute; inset:0;
+      background-image:radial-gradient(rgba(13,10,18,.32) 1.3px, transparent 1.6px); background-size:9px 9px;
+      -webkit-mask-image:linear-gradient(180deg, transparent 30%, #000 100%); mask-image:linear-gradient(180deg, transparent 30%, #000 100%); }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  canvas#c { position:fixed; inset:0; width:100%; height:100%; display:block; cursor:grab; }
+  canvas#c:active { cursor:grabbing; }
+
+  header { position:fixed; top:14px; left:0; right:0; text-align:center; pointer-events:none; z-index:3; }
+  .logo { font-family:Bangers, Impact; font-size:clamp(34px,6vw,64px); letter-spacing:3px; line-height:.9; color:#fff;
+    -webkit-text-stroke:2px var(--ink); text-shadow:4px 4px 0 var(--ink), 7px 7px 0 var(--hot); transform:rotate(-3deg); display:inline-block; }
+  .sub { font-size:clamp(11px,1.4vw,15px); letter-spacing:5px; margin-top:8px; color:var(--sun); text-shadow:2px 2px 0 var(--ink); }
+
+  .rail { position:fixed; top:50%; transform:translateY(-50%); z-index:4; display:flex; flex-direction:column; gap:12px;
+    padding:16px 12px; background:#fbf7ef; border:3px solid var(--ink); border-radius:22px; box-shadow:6px 6px 0 var(--ink); }
+  .rail::before { content:""; position:absolute; inset:6px; border:2px dashed #2ec4b6; border-radius:16px; pointer-events:none; }
+  #railL { left:22px; transform:translateY(-50%) rotate(-2deg); }
+  #railR { right:22px; transform:translateY(-50%) rotate(2deg); }
+  .patch { width:78px; height:78px; display:grid; place-items:center; cursor:grab; position:relative; transition:transform .15s; touch-action:none; }
+  .patch img { width:100%; height:100%; object-fit:contain; pointer-events:none; filter:drop-shadow(0 2px 0 rgba(0,0,0,.25)); }
+  .patch:hover { transform:scale(1.12) rotate(-6deg); }
+  .patch.picked { opacity:.25; }
+
+  #ghost { position:fixed; width:58px; height:58px; pointer-events:none; z-index:20; display:none;
+    filter:drop-shadow(6px 10px 0 rgba(13,10,18,.45)); transform:translate(-50%,-50%) rotate(-8deg) scale(1.15); }
+  #ghost.back { transition:left .28s cubic-bezier(.5,-0.4,.5,1.4), top .28s cubic-bezier(.5,-0.4,.5,1.4), opacity .28s; opacity:0; }
+
+  .plate { position:fixed; left:50%; bottom:18px; transform:translateX(-50%) skewX(-8deg); z-index:3; pointer-events:none;
+    background:var(--ink); border:3px solid #fff; box-shadow:6px 6px 0 var(--hot); padding:8px 22px 10px; min-width:min(420px,70vw); }
+  .plate .p1 { font-family:Bangers; color:var(--sun); letter-spacing:3px; font-size:14px; }
+  .plate .name { font-size:clamp(22px,3vw,32px); letter-spacing:1px; line-height:1.05; }
+  .stats { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; margin-top:6px; font-size:11px; letter-spacing:2px; align-items:center; }
+  .bar { height:9px; background:#3a2b45; border:1px solid #fff; position:relative; overflow:hidden; }
+  .bar i { position:absolute; inset:0 auto 0 0; background:linear-gradient(90deg,var(--hot),var(--sun)); transition:width .4s cubic-bezier(.3,1.6,.5,1); }
+
+  .btns { position:fixed; top:16px; right:16px; z-index:5; display:flex; gap:8px; }
+  .btn { font-family:Bangers; font-size:17px; letter-spacing:1.5px; color:var(--ink); background:var(--sun); border:3px solid var(--ink);
+    box-shadow:3px 3px 0 var(--ink); padding:6px 12px 4px; cursor:pointer; border-radius:8px; }
+  .btn:active { transform:translate(3px,3px); box-shadow:none; }
+  .btn.on { background:var(--hot); color:#fff; }
+  #zitHud { position:fixed; top:18px; left:16px; z-index:5; font-family:Bangers; font-size:22px; letter-spacing:2px; display:none;
+    background:#fff; color:var(--ink); border:3px solid var(--ink); padding:4px 12px 2px; box-shadow:3px 3px 0 var(--hot); border-radius:8px; }
+  .hint { position:fixed; left:50%; bottom:150px; transform:translateX(-50%); z-index:3; pointer-events:none; font-family:Bangers; letter-spacing:2px;
+    font-size:20px; color:#fff; text-shadow:2px 2px 0 var(--ink); animation:bob 1.2s ease-in-out infinite; transition:opacity .4s; white-space:nowrap; }
+  @keyframes bob { 50% { transform:translate(-50%,-6px); } }
+
+  .burst { position:fixed; z-index:15; pointer-events:none; width:170px; height:130px; margin:-65px 0 0 -85px; animation:pop .75s cubic-bezier(.2,1.8,.4,1) forwards; }
+  .burst svg { position:absolute; inset:0; overflow:visible; }
+  .burst span { position:absolute; inset:0; display:grid; place-items:center; font-family:Bangers; font-size:38px; letter-spacing:1px; color:#fff;
+    -webkit-text-stroke:2px var(--ink); text-shadow:3px 3px 0 var(--ink); }
+  @keyframes pop { 0% { transform:scale(.1) rotate(var(--r)); opacity:1; } 25% { transform:scale(1.15) rotate(var(--r)); }
+    70% { transform:scale(1) rotate(var(--r)); opacity:1; } 100% { transform:scale(1.05) translateY(-30px) rotate(var(--r)); opacity:0; } }
+  .spark { position:fixed; z-index:14; width:10px; height:10px; pointer-events:none; background:var(--sun); border:2px solid var(--ink);
+    transform:rotate(45deg); animation:fly .6s ease-out forwards; }
+  @keyframes fly { to { transform:translate(var(--dx),var(--dy)) rotate(200deg) scale(.2); opacity:0; } }
+
+  @media (max-width:760px), (max-aspect-ratio:1/1) {
+    .rail { top:auto; bottom:12px; transform:none !important; flex-direction:row; padding:8px 8px; gap:4px; border-radius:16px; }
+    .rail::before { inset:4px; border-radius:11px; }
+    #railL { left:8px; } #railR { right:8px; }
+    .patch { width:min(15vw,62px); height:min(15vw,62px); }
+    .sub { display:none; }
+    .plate { bottom:auto; top:clamp(64px, 11vw, 92px); transform:translateX(-50%) skewX(-8deg) scale(.62); transform-origin:center top; min-width:0; padding:4px 16px 6px; white-space:nowrap; }
+    .plate .stats, .plate .p1 { display:none; }
+    .btns { top:auto; bottom:calc(min(15vw,62px) + 40px); right:10px; }
+    .hint { top:auto; bottom:calc(min(15vw,62px) + 94px); font-size:17px; }
+  }
+  @media (max-width:520px) {
+    #railL, #railR { left:8px; right:8px; justify-content:space-around; }
+    #railL { bottom:calc(min(15vw,62px) + 30px); }
+    .btns { bottom:calc(2 * min(15vw,62px) + 58px); }
+    .hint { bottom:calc(2 * min(15vw,62px) + 104px); }
+  }
+  .credit { position:fixed; left:10px; bottom:6px; z-index:2; font:10px/1.2 system-ui, sans-serif; color:rgba(255,255,255,.55); pointer-events:none; }
+  @media (max-width:760px), (max-aspect-ratio:1/1) { .credit { display:none; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.176.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="bg"></div>
+<canvas id="c"></canvas>
+
+<header><div class="logo">BLEM SLAP</div><div class="sub">· SELECT YOUR PATCH ·</div></header>
+<div id="zitHud">ZITS LEFT: <b id="zitN">0</b></div>
+<div class="btns">
+  <button class="btn" id="zitBtn" title="Spawn some cartoon zits to cover">BLEM MODE</button>
+  <button class="btn" id="resetBtn" title="Peel every patch off">PEEL ALL</button>
+  <button class="btn" id="muteBtn" title="Sound on/off">🔊</button>
+</div>
+
+<div class="rail" id="railL"></div>
+<div class="rail" id="railR"></div>
+<img id="ghost" alt="" />
+<div class="hint" id="hint">DRAG A PATCH ONTO HIS FACE ↓</div>
+
+<div class="plate">
+  <div class="p1">PLAYER 1 · SIGNED ARTIST</div>
+  <div class="name">THE PLACEHOLDER</div>
+  <div class="stats">
+    <span>DRIP</span><div class="bar"><i style="width:82%"></i></div>
+    <span>FLOW</span><div class="bar"><i style="width:74%"></i></div>
+    <span>PATCHED</span><div class="bar"><i id="patchBar" style="width:4%"></i></div>
+  </div>
+</div>
+
+<div class="credit">Concept demo · base head: three.js “facecap” example (Bannaflak)</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

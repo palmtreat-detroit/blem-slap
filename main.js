@@ -1,0 +1,827 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
+const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
+const LIBS = 'https://cdn.jsdelivr.net/npm/three@0.176.0/examples/jsm/libs/';
+
+// ---------------------------------------------------------------- setup
+const PATCHES = ['spade', 'crown', 'boombox', 'dice', 'xxface', 'yinyang', 'peace', 'anarchy', 'dollar', 'eightball'];
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 100);
+const LOOK = new THREE.Vector3(0, -0.3, 0);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.45;
+
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const rand = (a, b) => a + Math.random() * (b - a);
+
+// lighting: warm key, magenta + cyan rims — loading-screen poster vibe
+scene.add(new THREE.HemisphereLight(0xffe0c8, 0x2a1238, 0.45));
+const key = new THREE.DirectionalLight(0xffd6ae, 2.6); key.position.set(-2.4, 3, 4.5); scene.add(key);
+const rimA = new THREE.DirectionalLight(0xff3da8, 3.2); rimA.position.set(4, 1.6, -3); scene.add(rimA);
+const rimB = new THREE.DirectionalLight(0x3fe0ff, 2.6); rimB.position.set(-4.2, 0.6, -2.6); scene.add(rimB);
+const fill = new THREE.DirectionalLight(0xb08cff, 0.5); fill.position.set(1.5, -2, 3); scene.add(fill);
+
+const OUTLINE = 0x0d0a12;
+function ink(mesh, thick) {
+  const om = new THREE.MeshBasicMaterial({ color: OUTLINE, side: THREE.BackSide });
+  om.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', `vec3 transformed = position + normal * ${thick.toFixed(5)};`);
+  };
+  const o = new THREE.Mesh(mesh.geometry, om);
+  if (mesh.morphTargetInfluences) { o.morphTargetInfluences = mesh.morphTargetInfluences; o.morphTargetDictionary = mesh.morphTargetDictionary; }
+  o.raycast = () => {};
+  mesh.add(o);
+  return o;
+}
+
+// ---------------------------------------------------------------- palette
+const SKIN_TINT = 0x8a5a44, GOLD = 0xffc04a, SHIRT = 0x1d1b22;
+
+// ---------------------------------------------------------------- the bust
+const bust = new THREE.Group(); scene.add(bust);
+const headPivot = new THREE.Group(); headPivot.position.set(0, -0.85, 0); bust.add(headPivot);
+const head = new THREE.Group(); head.position.set(0, 0.85, 0); headPivot.add(head);
+
+const skinTargets = [], eyeTargets = [];
+let face = null, M = {}, eyeL = null, eyeR = null, eyeRest = {};
+const rc = new THREE.Raycaster();
+const ZONES = { hl: 0.62, hlBack: -0.1, side: 0.45, cheekSide: -0.28, cheekFront: -0.47 };
+const hairU = {
+  uHair: { value: new THREE.Color(0x0f0b09) },
+  uHL: { value: ZONES.hl }, uHLBack: { value: ZONES.hlBack }, uSide: { value: ZONES.side },
+  uCheekSide: { value: ZONES.cheekSide }, uCheekFront: { value: ZONES.cheekFront },
+  uAtlas: { value: null }, uStickN: { value: 0 },
+  uStickM: { value: Array.from({ length: 24 }, () => new THREE.Matrix4()) },
+  uStickI: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
+  uZit: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uZitR: { value: 0.3 },
+};
+const MAX_STICK = 24;
+
+// shared GLSL: zones (hair / beard / brows / lips), noise, patches, zits
+const ZONE_GLSL = /* glsl */`
+  varying vec3 vDir; varying vec3 vRest; varying vec3 vHead;
+  uniform vec3 uHair; uniform float uHL, uHLBack, uSide, uCheekSide, uCheekFront;
+  uniform sampler2D uAtlas; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
+  float hsh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+  float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+    return mix(mix(mix(hsh(i), hsh(i+vec3(1,0,0)), f.x), mix(hsh(i+vec3(0,1,0)), hsh(i+vec3(1,1,0)), f.x), f.y),
+               mix(mix(hsh(i+vec3(0,0,1)), hsh(i+vec3(1,0,1)), f.x), mix(hsh(i+vec3(0,1,1)), hsh(i+vec3(1,1,1)), f.x), f.y), f.z); }
+  // returns lengths (0..1) for scalp hair, beard and brows; also lip mask
+  void zones(out float hair, out float hairLen, out float beard, out float beardLen, out float brow, out float lips){
+    vec3 d = normalize(vDir);
+    float jit = (vnoise(vHead * 40.0) - 0.5);
+    float hl = mix(uHLBack, uHL, smoothstep(-0.2, 0.75, d.z));
+    float side = smoothstep(0.55, 0.85, abs(d.x)) * (1.0 - smoothstep(0.25, 0.7, d.z));
+    hl -= side * uSide;
+    hair = smoothstep(hl - 0.01, hl + 0.01, d.y + jit * 0.01);
+    hairLen = hair * mix(0.18, 0.72, smoothstep(hl, hl + 0.4, d.y)) * mix(0.75, 1.0, smoothstep(0.0, 0.7, d.z));
+    float cheek = mix(uCheekSide, uCheekFront, smoothstep(0.1, 0.8, d.z));
+    beard = smoothstep(cheek + 0.02, cheek - 0.02, d.y + jit * 0.03) * smoothstep(-0.55, -0.35, d.z);
+    vec3 h = vHead;
+    lips = (1.0 - smoothstep(0.8, 1.05, length(vec2(h.x / 0.215, (h.y + 0.43) / 0.085)))) * smoothstep(0.55, 0.7, h.z);
+    float lipGap = (1.0 - smoothstep(0.9, 1.2, length(vec2(h.x / 0.24, (h.y + 0.44) / 0.085)))) * smoothstep(0.55, 0.7, h.z);
+    beard *= 1.0 - lipGap;
+    beard *= smoothstep(-1.0, -0.82, h.y);
+    beardLen = beard * mix(0.45, 1.0, smoothstep(cheek, cheek - 0.2, d.y));
+    // keep hair off the ears (ellipsoid around each ear, a little clearance ring included)
+    vec3 e = vec3((abs(h.x) - 0.63) / 0.1, (h.y + 0.04) / 0.23, (h.z + 0.07) / 0.18);
+    float ear = 1.0 - smoothstep(0.85, 1.05, length(e));
+    hair *= 1.0 - ear; hairLen *= 1.0 - ear; beard *= 1.0 - ear; beardLen *= 1.0 - ear;
+    // brows: arched band above each eye
+    float ax = abs(h.x);
+    float t = clamp((ax - 0.08) / 0.42, 0.0, 1.0);
+    float by = 0.265 + 0.035 * sin(t * 3.14159) - 0.02 * t;
+    float thick = mix(0.034, 0.012, t);
+    brow = smoothstep(thick, thick * 0.4, abs(h.y - by + jit * 0.01)) * smoothstep(0.06, 0.1, ax) * (1.0 - smoothstep(0.47, 0.52, ax)) * smoothstep(0.5, 0.65, h.z);
+  }
+  float zitMask(out vec3 zc){
+    float m = 0.0; zc = vec3(0.0);
+    for (int i = 0; i < 12; i++) {
+      vec4 z = uZit[i]; if (z.w < 0.5) continue;
+      float dd = distance(vRest, z.xyz) / uZitR;
+      if (dd < 1.0) {
+        float bmp = 1.0 - dd;
+        vec3 c = mix(vec3(0.42, 0.07, 0.05), vec3(0.78, 0.2, 0.13), bmp);
+        c = mix(c, vec3(0.97, 0.9, 0.72), smoothstep(0.72, 0.86, bmp));
+        float a = smoothstep(0.0, 0.4, bmp);
+        if (a > m) { m = a; zc = c; }
+      }
+    }
+    return m;
+  }
+  float stickMask(out vec3 col){
+    float m = 0.0; col = vec3(0.0);
+    for (int i = 0; i < 24; i++) {
+      if (i >= uStickN) break;
+      vec3 q = (uStickM[i] * vec4(vRest, 1.0)).xyz;
+      vec4 info = uStickI[i];
+      vec2 uv = (q.xy - 0.5) * info.y + 0.5;
+      // derivatives taken before the early-out so mip selection stays sane at the patch border
+      vec2 gx = dFdx(uv) * vec2(0.1, 1.0), gy = dFdy(uv) * vec2(0.1, 1.0);
+      if (abs(q.z) > 1.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) continue;
+      vec2 cuv = clamp(uv, 0.004, 0.996);
+      vec4 tc = textureGrad(uAtlas, vec2((info.x + cuv.x) / 10.0, 1.0 - cuv.y), gx, gy);
+      float a = smoothstep(0.35, 0.65, tc.a);
+      col = mix(col, tc.rgb * tc.rgb, a);
+      m = max(m, a);
+    }
+    return m;
+  }
+`;
+const ZONE_VS_HEAD = 'attribute vec3 aDir;\nattribute vec3 aRest;\nattribute vec3 aHead;\nvarying vec3 vDir;\nvarying vec3 vRest;\nvarying vec3 vHead;\n';
+
+function skinMaterial(map, color = SKIN_TINT) {
+  const m = new THREE.MeshPhysicalMaterial({
+    map, color, roughness: 0.5, metalness: 0,
+    sheen: 0.35, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xff9a70),
+    clearcoat: 0.04, clearcoatRoughness: 0.45,
+  });
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, hairU);
+    s.vertexShader = ZONE_VS_HEAD + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = aDir; vRest = aRest; vHead = aHead;');
+    s.fragmentShader = ZONE_GLSL + 'float hairAmt; float beardAmt; float stickAmt; float lipAmt;\n' + s.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          float hair, hairLen, beard, beardLen, brow, lips;
+          zones(hair, hairLen, beard, beardLen, brow, lips);
+          float n = hsh(floor(vHead * 260.0));
+          vec3 scalp = uHair * (0.75 + 0.5 * n);
+          // skin: subtle tone variation, warmer cheeks, darker lips
+          float tone = vnoise(vHead * 7.0);
+          diffuseColor.rgb *= mix(0.9, 1.08, tone);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.6, 0.6), lips);
+          lipAmt = lips;
+          diffuseColor.rgb = mix(diffuseColor.rgb, scalp, beard * 0.55);
+          diffuseColor.rgb = mix(diffuseColor.rgb, scalp, hair * 0.8);
+          diffuseColor.rgb = mix(diffuseColor.rgb, scalp, brow * 0.7);
+          hairAmt = hair; beardAmt = max(beard, brow);
+          vec3 zc; float zm = zitMask(zc);
+          diffuseColor.rgb = mix(diffuseColor.rgb, zc, zm);
+          vec3 sc; stickAmt = stickMask(sc);
+          diffuseColor.rgb = mix(diffuseColor.rgb, sc, stickAmt);
+          hairAmt *= (1.0 - stickAmt) * (1.0 - zm); beardAmt *= (1.0 - stickAmt) * (1.0 - zm);
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { // procedural pores / micro-bumps (skin only)
+          vec3 pp = vHead * 520.0;
+          vec3 pn = vec3(vnoise(pp), vnoise(pp + 17.3), vnoise(pp + 41.7)) - 0.5;
+          vec3 pn2 = vec3(vnoise(pp * 0.25 + 3.1), vnoise(pp * 0.25 + 9.4), vnoise(pp * 0.25 + 27.2)) - 0.5;
+          normal = normalize(normal + (pn * 0.13 + pn2 * 0.08) * (1.0 - stickAmt));
+        }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0));')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; }');
+  };
+  return m;
+}
+
+// volumetric hair: stacked shells of the face mesh, strands carved per-fragment
+const SHELLS = 18;
+function shellMaterial(layer, offset) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, metalness: 0 });
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, hairU, { uLayer: { value: layer }, uOff: { value: offset } });
+    s.vertexShader = ZONE_VS_HEAD + 'uniform float uOff;\n' + s.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = aDir; vRest = aRest; vHead = aHead;')
+      .replace('#include <morphtarget_vertex>', '#include <morphtarget_vertex>\ntransformed += normalize(objectNormal) * uOff;');
+    s.fragmentShader = ZONE_GLSL + 'uniform float uLayer;\n' + s.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          float hair, hairLen, beard, beardLen, brow, lips;
+          zones(hair, hairLen, beard, beardLen, brow, lips);
+          float len = max(max(hairLen, beardLen), brow * 0.42);
+          if (len < 0.1 || uLayer > len) discard;
+          bool isBrow = brow * 0.42 >= max(hairLen, beardLen);
+          // coily strands: jittered cell per strand, swirl with height
+          float k = isBrow ? 210.0 : 150.0;
+          vec3 p = vHead * k;
+          float sw = uLayer * (isBrow ? 2.0 : 9.0);
+          p += vec3(sin(sw + vHead.y * 40.0), cos(sw * 1.3 + vHead.x * 40.0), sin(sw * 0.7)) * 0.35;
+          vec3 cell = floor(p), f = fract(p);
+          vec3 c = vec3(hsh(cell), hsh(cell + 1.7), hsh(cell + 3.1)) * 0.6 + 0.2;
+          float h = hsh(cell + 5.3);
+          float strandLen = len * (0.55 + 0.45 * h);
+          if (uLayer > strandLen) discard;
+          float r = mix(0.5, 0.18, uLayer / strandLen);
+          if (length(f - c) > r) discard;
+          vec3 zc; if (zitMask(zc) > 0.3) discard;
+          vec3 sc; if (stickMask(sc) > 0.3) discard;
+          float ao = mix(0.6, 1.15, uLayer / max(len, 0.001));
+          diffuseColor.rgb = (uHair * (0.7 + 0.6 * h) + vec3(0.025, 0.014, 0.008) * h) * ao;
+        }`);
+  };
+  m.customProgramCacheKey = () => 'hairshell';
+  return m;
+}
+
+function sculptFace(toHead) {
+  // broaden the nose, fuller lips, stronger jaw — shifts the base mesh's features
+  const g = face.geometry, src = g.attributes.position;
+  const pos = new THREE.BufferAttribute(new Float32Array(src.count * 3), 3);
+  const fromHead = toHead.clone().invert();
+  const v = new THREE.Vector3();
+  const G = (x, y, z, c, r) => Math.exp(-(((x - c[0]) / r[0]) ** 2 + ((y - c[1]) / r[1]) ** 2 + ((z - c[2]) / r[2]) ** 2));
+  for (let i = 0; i < src.count; i++) {
+    v.fromBufferAttribute(src, i).applyMatrix4(toHead);
+    let { x, y, z } = v; const sx = Math.sign(x) || 1, ax = Math.abs(x);
+    if (z > 0.3) {
+      const al = G(ax, y, z, [0.11, -0.2, 0.86], [0.08, 0.065, 0.14]); x += sx * 0.06 * al; z += 0.008 * al;
+      const tip = G(x, y, z, [0, -0.13, 0.97], [0.12, 0.08, 0.12]); x *= 1 + 0.5 * tip; z -= 0.03 * tip; y -= 0.012 * tip;
+      const br = G(x, y, z, [0, 0.03, 0.9], [0.09, 0.12, 0.15]); x *= 1 + 0.3 * br; z -= 0.025 * br;
+      const ul = G(x, y, z, [0, -0.33, 0.88], [0.19, 0.05, 0.12]); z += 0.045 * ul; y += 0.01 * ul;
+      const ll = G(x, y, z, [0, -0.48, 0.84], [0.18, 0.06, 0.12]); z += 0.055 * ll; y -= 0.014 * ll;
+      const mw = G(x, y, z, [0, -0.41, 0.85], [0.3, 0.1, 0.2]); x *= 1 + 0.1 * mw;
+    }
+    const jaw = smooth(-0.25, -0.6, y) * smooth(0.3, 0.6, ax); x += sx * 0.035 * jaw;
+    v.set(x, y, z).applyMatrix4(fromHead); pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.setAttribute('position', pos);
+  // smooth normals across UV seams (duplicate verts share a position)
+  g.deleteAttribute('normal'); g.computeVertexNormals();
+  const nrm = g.attributes.normal, acc = new Map();
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i))},${Math.round(pos.getY(i))},${Math.round(pos.getZ(i))}`;
+    const a = acc.get(k) || [0, 0, 0, []]; a[0] += nrm.getX(i); a[1] += nrm.getY(i); a[2] += nrm.getZ(i); a[3].push(i); acc.set(k, a);
+  }
+  for (const [, a] of acc) { const l = Math.hypot(a[0], a[1], a[2]) || 1; for (const i of a[3]) nrm.setXYZ(i, a[0] / l, a[1] / l, a[2] / l); }
+  g.computeBoundingBox(); g.computeBoundingSphere();
+}
+
+function eyeMaterial(src) {
+  const m = new THREE.MeshPhysicalMaterial({ map: src.map, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 });
+  m.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      { float l = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+        float sat = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+        float iris = max(smoothstep(0.06, 0.16, sat), 1.0 - smoothstep(0.45, 0.65, l));
+        diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.86, 0.8, 0.74), vec3(0.17, 0.085, 0.04) * (0.35 + l), iris); }`);
+  };
+  return m;
+}
+
+async function loadHead() {
+  const ktx = new KTX2Loader().setTranscoderPath(LIBS + 'basis/').detectSupport(renderer);
+  const gltf = await new GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(MeshoptDecoder).loadAsync(HEAD_URL);
+  const model = gltf.scene;
+  model.traverse((o) => { if (o.isMesh && o.morphTargetDictionary) face = o; });
+  eyeL = model.getObjectByName('grp_eyeLeft'); eyeR = model.getObjectByName('grp_eyeRight');
+  eyeRest.L = eyeL.rotation.clone(); eyeRest.R = eyeR.rotation.clone();
+  const teeth = model.getObjectByName('teeth');
+  head.add(model);
+
+  // fit: ~2.25 units tall, eyes level at y≈0.12
+  model.updateMatrixWorld(true);
+  let box = new THREE.Box3().setFromObject(face);
+  const s = 2.35 / (box.max.y - box.min.y);
+  model.scale.setScalar(s);
+  model.updateMatrixWorld(true);
+  box.setFromObject(face);
+  const eyeBox = new THREE.Box3().setFromObject(eyeL).union(new THREE.Box3().setFromObject(eyeR));
+  const eyeC = eyeBox.getCenter(new THREE.Vector3());
+  const c = box.getCenter(new THREE.Vector3());
+  model.position.set(-c.x, 0.12 - eyeC.y, -c.z + 0.15);
+  model.updateMatrixWorld(true);
+  head.updateMatrixWorld(true);
+  box.setFromObject(face);
+
+  const toHead = new THREE.Matrix4().copy(head.matrixWorld).invert().multiply(face.matrixWorld);
+  sculptFace(toHead);
+  // per-vertex direction from the cranium centre (hair / beard zones) + head-space rest position (features)
+  const cranC = new THREE.Vector3(0, 0.12 + 0.05, (box.min.z + box.max.z) / 2 - 0.05);
+  const radii = new THREE.Vector3((box.max.x - box.min.x) / 2, 1.05, (box.max.z - box.min.z) / 2);
+  const pos = face.geometry.attributes.position, v = new THREE.Vector3();
+  const dir = new Float32Array(pos.count * 3), hp = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(toHead);
+    hp.set([v.x, v.y, v.z], i * 3);
+    v.sub(cranC).divide(radii);
+    dir.set([v.x, v.y, v.z], i * 3);
+  }
+  face.geometry.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
+  face.geometry.setAttribute('aHead', new THREE.BufferAttribute(hp, 3));
+  face.geometry.setAttribute('aRest', pos.clone());
+  buildNeck(hp, toHead, cranC, radii);
+  hairU.uAtlas.value = buildAtlas();
+  window.__head = { box, cranC, radii, model, face, M: face.morphTargetDictionary, ZONES, hairU };
+
+  const orig = face.material;
+  face.material = skinMaterial(orig.map);
+  M = face.morphTargetDictionary;
+  const ws = face.getWorldScale(new THREE.Vector3()).x;
+  ink(face, 0.011 / ws);
+  skinTargets.push(face);
+  const maxLen = 0.034 / ws;
+  for (let i = 1; i <= SHELLS; i++) {
+    const shell = new THREE.Mesh(face.geometry, shellMaterial(i / SHELLS, maxLen * i / SHELLS));
+    shell.morphTargetInfluences = face.morphTargetInfluences; shell.morphTargetDictionary = face.morphTargetDictionary;
+    shell.raycast = () => {}; shell.renderOrder = 1 + i * 0.01;
+    face.add(shell);
+  }
+
+  for (const g of [eyeL, eyeR]) g.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material = eyeMaterial(o.material);
+    o.userData.side = new THREE.Box3().setFromObject(o).getCenter(v).x < 0 ? -1 : 1;
+    eyeTargets.push(o);
+  });
+  teeth?.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ map: o.material.map, color: 0xf4efe6, roughness: 0.3 }); });
+
+  buildBody(box);
+}
+
+function buildBody(box) {
+  const skin = new THREE.MeshPhysicalMaterial({ color: 0x5a3324, roughness: 0.55, sheen: 0.4, sheenColor: new THREE.Color(0xff9a70) });
+  const neckTopY = box.min.y + 0.25;
+  const sg = new THREE.SphereGeometry(1, 64, 32); sg.scale(2.05, 0.95, 1.0);
+  const shirtM = new THREE.MeshStandardMaterial({ color: SHIRT, roughness: 0.85 });
+  const shirt = new THREE.Mesh(sg, shirtM); shirt.position.set(0, neckTopY - 1.22, -0.25); bust.add(shirt); ink(shirt, 0.02);
+  const cg = new THREE.TorusGeometry(0.56, 0.065, 14, 64); cg.rotateX(Math.PI / 2);
+  const collar = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ color: 0x2b2833, roughness: 0.8 }));
+  collar.position.set(0, neckTopY - 0.58, -0.25); collar.rotation.x = 0.25; bust.add(collar); ink(collar, 0.01);
+  const gold = new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: 0.22 });
+  // cuban-ish link chain: many small tori around a tilted loop
+  const links = new THREE.Group(); links.position.set(0, neckTopY - 0.6, -0.12); links.rotation.x = 0.7; bust.add(links);
+  const lg = new THREE.TorusGeometry(0.04, 0.016, 8, 16);
+  const LN = 72, R = 0.8;
+  const inst = new THREE.InstancedMesh(lg, gold, LN); const dm = new THREE.Object3D();
+  for (let i = 0; i < LN; i++) {
+    const a = (i / LN) * Math.PI * 2;
+    dm.position.set(Math.sin(a) * R, 0, Math.cos(a) * R * 0.92);
+    dm.rotation.set(Math.PI / 2, a, i % 2 ? Math.PI / 2 : 0); dm.updateMatrix(); inst.setMatrixAt(i, dm.matrix);
+  }
+  links.add(inst);
+  const medal = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.04, 48).rotateX(Math.PI / 2), gold);
+  medal.position.set(0, -0.2, 0.8); medal.rotation.x = -0.7; links.add(medal); ink(medal, 0.008);
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0, transmission: 0.6, ior: 2.4, thickness: 0.2 }));
+  gem.scale.z = 0.4; gem.position.z = 0.03; medal.add(gem);
+}
+
+// neck lofted from the head's own lower rim (jaw line + skull base) down into the collar
+let neckMesh = null;
+function buildNeck(hp, toHead, cranC, radii) {
+  const N = 64, cz = 0.05, rim = new Array(N).fill(null);
+  for (let i = 0; i < hp.length / 3; i++) {
+    const x = hp[i * 3], y = hp[i * 3 + 1], z = hp[i * 3 + 2];
+    if (y > 0.05) continue;
+    const a = Math.atan2(x, z - cz), b = ((Math.round((a / (Math.PI * 2)) * N) % N) + N) % N;
+    const r = Math.hypot(x, z - cz);
+    if (r < 0.2) continue;
+    if (!rim[b] || y < rim[b][1]) rim[b] = [x, y, z];
+  }
+  for (let b = 0; b < N; b++) if (!rim[b]) { // fill gaps from neighbours
+    let l = b, r = b; while (!rim[(l + N) % N]) l--; while (!rim[r % N]) r++;
+    const A = rim[(l + N) % N], B = rim[r % N], t = (b - l) / (r - l);
+    rim[b] = A.map((v, k) => v + (B[k] - v) * t);
+  }
+  // light smoothing of the rim
+  // drop outliers (bins that caught an inner vertex) then smooth several passes
+  let sm = rim.map((p) => p.slice());
+  for (let b = 0; b < N; b++) {
+    const l = sm[(b - 1 + N) % N], r = sm[(b + 1) % N], ey = (l[1] + r[1]) / 2;
+    if (Math.abs(sm[b][1] - ey) > 0.08) sm[b] = l.map((v, k) => (v + r[k]) / 2);
+  }
+  for (let pass = 0; pass < 6; pass++) sm = sm.map((p, b) => p.map((v, k) => (sm[(b - 1 + N) % N][k] + 2 * v + sm[(b + 1) % N][k]) / 4));
+  const ROWS = 16, verts = [], idx = [];
+  const base = { y: -1.55, cz: -0.06, rx: 0.42, rz: 0.4 };
+  for (let j = 0; j <= ROWS; j++) {
+    const t = j / ROWS;
+    for (let b = 0; b < N; b++) {
+      const a = (b / N) * Math.PI * 2;
+      const p = sm[b];
+      const bx = Math.sin(a) * base.rx, bz = base.cz + Math.cos(a) * base.rz;
+      let x, y, z;
+      if (j === 0) { // tucked inside the skull so no seam shows
+        x = p[0] * 0.86; z = cz + (p[2] - cz) * 0.86; y = p[1] + 0.1;
+      } else {
+        const u = (j - 1) / (ROWS - 1);
+        const txz = 1 - Math.pow(1 - u, 2.2), ty = Math.pow(u, 1.25);
+        x = p[0] + (bx - p[0]) * txz; z = p[2] + (bz - p[2]) * txz; y = p[1] + (base.y - p[1]) * ty;
+        // slight throat / trapezius shaping
+        const front = Math.pow(0.5 + 0.5 * Math.cos(a), 2), back = Math.pow(0.5 - 0.5 * Math.cos(a), 2);
+        z += 0.03 * front * Math.sin(u * Math.PI); x *= 1 + 0.18 * Math.pow(u, 3) * (1 - front * 0.6); z -= 0.04 * back * u;
+      }
+      verts.push(x, y, z);
+    }
+  }
+  for (let j = 0; j < ROWS; j++) for (let b = 0; b < N; b++) {
+    const a = j * N + b, c = j * N + ((b + 1) % N), d = (j + 1) * N + b, e = (j + 1) * N + ((b + 1) % N);
+    idx.push(a, d, c, c, d, e);
+  }
+  const g = new THREE.BufferGeometry();
+  const P = new Float32Array(verts);
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  // the skin shader wants the same attribute set as the face
+  const n = P.length / 3, dir = new Float32Array(n * 3), rest = new Float32Array(n * 3), v = new THREE.Vector3();
+  const fromHead = toHead.clone().invert();
+  for (let i = 0; i < n; i++) {
+    v.fromArray(P, i * 3).sub(cranC).divide(radii); dir.set([v.x, v.y, v.z], i * 3);
+    v.fromArray(P, i * 3).applyMatrix4(fromHead); rest.set([v.x, v.y, v.z], i * 3);
+  }
+  g.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
+  g.setAttribute('aHead', g.attributes.position.clone());
+  g.setAttribute('aRest', new THREE.BufferAttribute(rest, 3));
+  neckMesh = new THREE.Mesh(g, skinMaterial(null, 0x4a2a1e));
+  head.add(neckMesh);
+  ink(neckMesh, 0.01);
+  skinTargets.push(neckMesh);
+}
+
+function onHead(x, y) {
+  head.updateMatrixWorld(true);
+  const o = head.localToWorld(new THREE.Vector3(x, y, 5));
+  const d = new THREE.Vector3(0, 0, -1).transformDirection(head.matrixWorld);
+  rc.set(o, d);
+  const h = rc.intersectObject(face, false)[0];
+  if (!h) return null;
+  return { p: head.worldToLocal(h.point.clone()), n: h.face.normal.clone() };
+}
+
+function buildAtlas() {
+  const cv = document.createElement('canvas'); cv.width = 4000; cv.height = 400;
+  const ctx = cv.getContext('2d');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.NoColorSpace; tex.anisotropy = 8;
+  PATCHES.forEach((n, i) => {
+    const img = new Image();
+    img.onload = () => { ctx.drawImage(img, i * 400 + 6, 6, 388, 388); tex.needsUpdate = true; };
+    img.src = `patches/${n}.png`;
+  });
+  return tex;
+}
+
+// ---------------------------------------------------------------- textures
+const loader = new THREE.TextureLoader();
+const TEX = {};
+for (const n of PATCHES) {
+  TEX[n] = loader.load(`patches/${n}.png`);
+  TEX[n].colorSpace = THREE.SRGBColorSpace;
+  TEX[n].anisotropy = 8;
+}
+
+// ---------------------------------------------------------------- audio
+let actx, muted = false;
+const ac = () => (actx ||= new (window.AudioContext || window.webkitAudioContext)());
+let noiseBuf;
+function noise() {
+  const a = ac();
+  if (!noiseBuf) {
+    noiseBuf = a.createBuffer(1, a.sampleRate * 0.4, a.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const s = a.createBufferSource(); s.buffer = noiseBuf; return s;
+}
+function env(g, t, peak, dur) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); }
+function sfxSlap(big = 1) {
+  if (muted) return; const a = ac(), t = a.currentTime;
+  const n = noise(), bp = a.createBiquadFilter(), g = a.createGain();
+  bp.type = 'bandpass'; bp.frequency.value = rand(1400, 2400); bp.Q.value = 0.7;
+  n.connect(bp).connect(g).connect(a.destination); env(g, t, 0.9 * big, 0.13); n.start(t); n.stop(t + 0.2);
+  const o = a.createOscillator(), og = a.createGain();
+  o.frequency.setValueAtTime(170, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.12);
+  o.connect(og).connect(a.destination); env(og, t, 0.7 * big, 0.16); o.start(t); o.stop(t + 0.2);
+  // cartoon "whoop" from the victim
+  const w = a.createOscillator(), wg = a.createGain(), lp = a.createBiquadFilter();
+  w.type = 'triangle'; lp.type = 'lowpass'; lp.frequency.value = 2200;
+  const f = rand(380, 520), t0 = t + 0.05;
+  w.frequency.setValueAtTime(f, t0); w.frequency.exponentialRampToValueAtTime(f * 2.3, t0 + 0.09); w.frequency.exponentialRampToValueAtTime(f * 0.9, t0 + 0.3);
+  wg.gain.setValueAtTime(0.0001, t0); wg.gain.exponentialRampToValueAtTime(0.22, t0 + 0.03); wg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.32);
+  w.connect(lp).connect(wg).connect(a.destination); w.start(t0); w.stop(t0 + 0.35);
+}
+function sfxBoop() {
+  if (muted) return; const a = ac(), t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(900, t); o.frequency.exponentialRampToValueAtTime(300, t + 0.12);
+  o.connect(g).connect(a.destination); env(g, t, 0.35, 0.14); o.start(t); o.stop(t + 0.16);
+}
+function sfxPop() {
+  if (muted) return; const a = ac(), t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+  o.frequency.setValueAtTime(500, t); o.frequency.exponentialRampToValueAtTime(1800, t + 0.05);
+  o.connect(g).connect(a.destination); env(g, t, 0.3, 0.08); o.start(t); o.stop(t + 0.1);
+}
+function sfxWhiff() {
+  if (muted) return; const a = ac(), t = a.currentTime, n = noise(), f = a.createBiquadFilter(), g = a.createGain();
+  f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(2500, t + 0.2);
+  n.connect(f).connect(g).connect(a.destination); env(g, t, 0.25, 0.22); n.start(t); n.stop(t + 0.25);
+}
+function sfxWin() {
+  if (muted) return; const a = ac(), t = a.currentTime;
+  [523, 659, 784, 1047].forEach((fq, i) => {
+    const o = a.createOscillator(), g = a.createGain(); o.type = 'square'; o.frequency.value = fq;
+    o.connect(g).connect(a.destination); env(g, t + i * 0.09, 0.12, 0.2); o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.25);
+  });
+}
+
+// ---------------------------------------------------------------- comic FX
+const WORDS = ['SLAP!', 'BLEM!', 'POW!', 'THWAP!', 'SMACK!', 'STUCK!', 'WHAP!'];
+const COLORS = ['#ffc531', '#ff3da8', '#3fe0ff', '#7dff6b'];
+function burst(x, y, word, color) {
+  const pts = [];
+  const N = 14;
+  for (let i = 0; i < N * 2; i++) {
+    const a = (i / (N * 2)) * Math.PI * 2, r = i % 2 ? rand(34, 44) : rand(58, 72);
+    pts.push(`${85 + Math.cos(a) * r * 1.2},${65 + Math.sin(a) * r * 0.9}`);
+  }
+  const el = document.createElement('div'); el.className = 'burst';
+  el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.setProperty('--r', rand(-14, 14) + 'deg');
+  el.innerHTML = `<svg viewBox="0 0 170 130"><polygon points="${pts.join(' ')}" fill="${color || COLORS[(Math.random() * COLORS.length) | 0]}" stroke="#0d0a12" stroke-width="4" stroke-linejoin="round"/></svg><span>${word}</span>`;
+  document.body.appendChild(el); setTimeout(() => el.remove(), 800);
+  for (let i = 0; i < 9; i++) {
+    const s = document.createElement('div'); s.className = 'spark';
+    const a = Math.random() * Math.PI * 2, r = rand(70, 140);
+    s.style.left = x + 'px'; s.style.top = y + 'px';
+    s.style.setProperty('--dx', Math.cos(a) * r + 'px'); s.style.setProperty('--dy', Math.sin(a) * r + 'px');
+    s.style.background = COLORS[i % COLORS.length];
+    document.body.appendChild(s); setTimeout(() => s.remove(), 650);
+  }
+}
+
+
+// ---------------------------------------------------------------- reactions
+const spin = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+let squash = 0, squashV = 0, grimace = 0, grimaceDir = 0, worry = 0;
+const eyes = [{ side: -1, squint: 0 }, { side: 1, squint: 0 }];
+let blink = 0;
+function react(localHit, strength = 1, eyeSide = 0) {
+  spin.vy += localHit.x * 6 * strength;
+  spin.vx += -(localHit.y + 0.4) * 4 * strength;
+  spin.vz += -localHit.x * 2.5 * strength;
+  squashV -= 8 * strength;
+  grimace = Math.min(1.2, grimace + 1.0 * strength);
+  grimaceDir = Math.sign(localHit.x) || 1;
+  for (const e of eyes) {
+    const near = eyeSide ? (e.side === eyeSide ? 1.3 : 0.6) : 1 - Math.min(0.45, Math.abs(localHit.x - e.side * 0.3) * 0.5);
+    e.squint = Math.min(1.3, Math.max(e.squint, near * strength));
+  }
+}
+function toHeadLocal(worldP) { return head.worldToLocal(worldP.clone()); }
+
+// ---------------------------------------------------------------- stickers
+const stickers = []; // { m: Matrix4, idx, t, c }
+function faceScale() { return face.getWorldScale(new THREE.Vector3()).x; }
+function stickOn(hit, name) {
+  scene.updateMatrixWorld(true);
+  const inv = face.matrixWorld.clone().invert();
+  let c = hit.point.clone().applyMatrix4(inv);
+  // magnet: a patch dropped near a zit snaps onto it
+  if (zits.length) {
+    let best = null, bd = 0.17 / faceScale();
+    for (const z of zits) { const d = z.p.distanceTo(c); if (d < bd) { bd = d; best = z; } }
+    if (best) c = best.p.clone();
+  }
+  const nz = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).transformDirection(inv);
+  const tmp = Math.abs(nz.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  let xa = new THREE.Vector3().crossVectors(tmp, nz).normalize();
+  let ya = new THREE.Vector3().crossVectors(nz, xa).normalize();
+  const ang = rand(-0.45, 0.45);
+  const x2 = xa.clone().multiplyScalar(Math.cos(ang)).addScaledVector(ya, Math.sin(ang));
+  const y2 = ya.clone().multiplyScalar(Math.cos(ang)).addScaledVector(xa, -Math.sin(ang));
+  const size = rand(0.13, 0.155) / faceScale(), depth = 0.12 / faceScale();
+  const m = new THREE.Matrix4().set(
+    x2.x / size, x2.y / size, x2.z / size, -x2.dot(c) / size + 0.5,
+    y2.x / size, y2.y / size, y2.z / size, -y2.dot(c) / size + 0.5,
+    nz.x / depth, nz.y / depth, nz.z / depth, -nz.dot(c) / depth,
+    0, 0, 0, 1);
+  if (stickers.length >= MAX_STICK) stickers.shift();
+  stickers.push({ m, idx: PATCHES.indexOf(name), t: 0, c });
+  syncStickers();
+  let covered = 0;
+  for (const z of [...zits]) if (z.p.distanceTo(c) < size * 0.45 + 0.02 / faceScale()) { removeZit(z); covered++; }
+  return covered;
+}
+window.__dbg = { stickers, hairU, get face() { return face; } };
+function syncStickers() {
+  hairU.uStickN.value = stickers.length;
+  stickers.forEach((st, i) => {
+    hairU.uStickM.value[i].copy(st.m);
+    const k = st.t;
+    hairU.uStickI.value[i].set(st.idx, 1 / (1 + 0.6 * Math.pow(1 - k, 3) - 0.08 * Math.sin(k * Math.PI)), 1, 0);
+  });
+}
+function peelAll() { stickers.length = 0; syncStickers(); updateBars(); }
+
+// ---------------------------------------------------------------- zits (BLEM MODE)
+const zits = [];
+let zitMode = false;
+const zitHud = document.getElementById('zitHud');
+const setZitN = () => { const el = document.getElementById('zitN'); if (el) el.textContent = zits.length; };
+function spawnZits(n = 7) {
+  clearZits();
+  hairU.uZitR.value = 0.04 / faceScale();
+  const inv = face.matrixWorld.clone().invert();
+  let tries = 0;
+  while (zits.length < n && tries++ < 500) {
+    const x = rand(-0.62, 0.62), y = rand(-0.72, 0.55);
+    const nearEye = Math.hypot(Math.abs(x) - 0.32, (y - 0.12) * 1.3) < 0.2;
+    const nearNose = Math.abs(x) < 0.2 && y > -0.38 && y < 0.2;
+    const nearMouth = Math.abs(x) < 0.32 && y < -0.38 && y > -0.75;
+    if (nearEye || nearNose || nearMouth) continue;
+    const h = onHead(x, y); if (!h) continue;
+    const p = head.localToWorld(h.p.clone()).applyMatrix4(inv);
+    if (zits.some((z) => z.p.distanceTo(p) < 0.2 / faceScale())) continue;
+    zits.push({ p, ph: Math.random() * 6 });
+  }
+  syncZits(); zitHud.style.display = 'block'; setZitN();
+}
+function syncZits() {
+  hairU.uZit.value.forEach((v, i) => { const z = zits[i]; if (z) v.set(z.p.x, z.p.y, z.p.z, 1); else v.set(0, 0, 0, 0); });
+}
+function removeZit(z) { zits.splice(zits.indexOf(z), 1); syncZits(); setZitN(); }
+function clearZits() { for (const z of [...zits]) removeZit(z); }
+
+// ---------------------------------------------------------------- UI: rails + dragging
+const railL = document.getElementById('railL'), railR = document.getElementById('railR');
+const ghost = document.getElementById('ghost'), hint = document.getElementById('hint');
+PATCHES.forEach((n, i) => {
+  const d = document.createElement('div'); d.className = 'patch'; d.dataset.name = n;
+  d.innerHTML = `<img src="patches/${n}.png" alt="${n} patch" draggable="false">`;
+  (i < 5 ? railL : railR).appendChild(d);
+});
+
+const ndc = new THREE.Vector2();
+let drag = null;       // sticker drag
+let rotDrag = null;    // turntable drag
+let yawT = 0, yaw = 0, pitchT = 0, pitch = 0;
+const pointer = { x: 0, y: 0 };
+
+function pick(clientX, clientY, objs) {
+  ndc.set((clientX / innerWidth) * 2 - 1, -(clientY / innerHeight) * 2 + 1);
+  rc.setFromCamera(ndc, camera);
+  return rc.intersectObjects(objs, false)[0];
+}
+
+document.addEventListener('pointerdown', (e) => {
+  const p = e.target.closest?.('.patch');
+  ac().resume?.();
+  if (p) {
+    e.preventDefault();
+    drag = { name: p.dataset.name, el: p, sx: e.clientX, sy: e.clientY };
+    p.classList.add('picked');
+    ghost.classList.remove('back'); ghost.style.opacity = 1;
+    ghost.src = `patches/${drag.name}.png`; ghost.style.display = 'block';
+    ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
+    worry = 1;
+    return;
+  }
+  if (e.target === canvas) rotDrag = { x: e.clientX, y: e.clientY, yaw0: yawT, pitch0: pitchT, moved: false };
+});
+document.addEventListener('pointermove', (e) => {
+  pointer.x = (e.clientX / innerWidth) * 2 - 1; pointer.y = -(e.clientY / innerHeight) * 2 + 1;
+  if (drag) { ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px'; }
+  else if (rotDrag) {
+    const dx = e.clientX - rotDrag.x, dy = e.clientY - rotDrag.y;
+    if (Math.hypot(dx, dy) > 5) rotDrag.moved = true;
+    yawT = THREE.MathUtils.clamp(rotDrag.yaw0 + dx * 0.008, -1.5, 1.5);
+    pitchT = THREE.MathUtils.clamp(rotDrag.pitch0 + dy * 0.004, -0.3, 0.35);
+  }
+});
+document.addEventListener('pointerup', (e) => {
+  if (drag) {
+    const d = drag; drag = null; worry = 0;
+    const eyeHit = pick(e.clientX, e.clientY, eyeTargets);
+    const skinHit = pick(e.clientX, e.clientY, skinTargets);
+    const hit = eyeHit && (!skinHit || eyeHit.distance < skinHit.distance + 0.02) ? null : skinHit;
+    if (eyeHit && !hit) {
+      // poked right in the eye — no sticker, big reaction
+      react(toHeadLocal(eyeHit.point), 1.4, eyeHit.object.userData.side);
+      sfxSlap(1.2); burst(e.clientX, e.clientY, ['MY EYE!', 'OOF!', 'AYY!'][(Math.random() * 3) | 0], '#ff3da8');
+      flyBack(d);
+    } else if (hit) {
+      const covered = stickOn(hit, d.name);
+      react(toHeadLocal(hit.point), 1);
+      sfxSlap(); burst(e.clientX, e.clientY, WORDS[(Math.random() * WORDS.length) | 0]);
+      if (covered) { setTimeout(sfxPop, 90); }
+      if (zitMode && covered && zits.length === 0) {
+        setTimeout(() => { sfxWin(); burst(innerWidth / 2, innerHeight * 0.32, 'CLEAR SKIN!', '#7dff6b'); }, 350);
+        zitHud.innerHTML = 'ALL CLEAR ✦';
+      }
+      ghost.style.display = 'none'; d.el.classList.remove('picked');
+      hint.style.opacity = 0; updateBars();
+    } else flyBack(d);
+    return;
+  }
+  if (rotDrag && !rotDrag.moved) {
+    const h = pick(e.clientX, e.clientY, [...skinTargets, ...eyeTargets]);
+    if (h) { react(toHeadLocal(h.point), 0.55, h.object.userData.side || 0); sfxBoop(); burst(e.clientX, e.clientY, 'BOOP', '#3fe0ff'); }
+  }
+  rotDrag = null;
+});
+function flyBack(d) {
+  sfxWhiff();
+  const r = d.el.getBoundingClientRect();
+  ghost.classList.add('back');
+  ghost.style.left = r.left + r.width / 2 + 'px'; ghost.style.top = r.top + r.height / 2 + 'px';
+  setTimeout(() => { ghost.style.display = 'none'; ghost.classList.remove('back'); d.el.classList.remove('picked'); }, 300);
+}
+
+const patchBar = document.getElementById('patchBar');
+function updateBars() { patchBar.style.width = Math.min(100, 4 + stickers.length * 9.6) + '%'; }
+
+document.getElementById('resetBtn').onclick = () => { peelAll(); sfxWhiff(); if (zitMode) { spawnZits(); zitHud.innerHTML = 'ZITS LEFT: <b id="zitN">' + zits.length + '</b>'; } };
+document.getElementById('zitBtn').onclick = (e) => {
+  zitMode = !zitMode; e.currentTarget.classList.toggle('on', zitMode);
+  if (zitMode) {
+    peelAll(); zitHud.innerHTML = 'ZITS LEFT: <b id="zitN"></b>';
+    zitHud.style.display = 'block'; spawnZits(); sfxBoop();
+    burst(innerWidth / 2, innerHeight * 0.3, 'COVER EM!', '#ff3da8');
+  } else { clearZits(); zitHud.style.display = 'none'; }
+};
+document.getElementById('muteBtn').onclick = (e) => { muted = !muted; e.currentTarget.textContent = muted ? '🔇' : '🔊'; };
+
+// ---------------------------------------------------------------- resize
+function resize() {
+  const w = innerWidth, h = innerHeight, aspect = w / h;
+  renderer.setSize(w, h, false);
+  camera.aspect = aspect;
+  const mobile = w <= 760 || aspect < 1;
+  const halfH = mobile ? 1.75 : 1.7, halfW = 1.15;
+  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const dist = Math.max(halfH / tanH, halfW / (tanH * aspect));
+  LOOK.y = mobile ? -0.3 : -0.4;
+  camera.position.set(0, LOOK.y + 0.35, dist);
+  camera.lookAt(LOOK);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+
+// ---------------------------------------------------------------- loop
+const clock = new THREE.Clock();
+let nextBlink = 2;
+const morph = (name, v) => { const i = M[name]; if (i !== undefined) face.morphTargetInfluences[i] = THREE.MathUtils.clamp(v, 0, 1); };
+// which ARKit side (L/R) sits at screen-left (-x) — set once after load
+let SIDE_NEG = 'L';
+function tick() {
+  const dt = Math.min(clock.getDelta(), 1 / 30), t = clock.elapsedTime;
+  yaw += (yawT + Math.sin(t * 0.6) * 0.06 - yaw) * Math.min(1, dt * 8);
+  pitch += (pitchT - pitch) * Math.min(1, dt * 8);
+  bust.rotation.y = yaw;
+  bust.position.y = Math.sin(t * 1.6) * 0.012;
+  for (const ax of ['x', 'y', 'z']) {
+    const v = 'v' + ax;
+    spin[v] += (-60 * spin[ax] - 7 * spin[v]) * dt;
+    spin[ax] += spin[v] * dt;
+  }
+  headPivot.rotation.set(pitch * 0.6 + spin.x + Math.sin(t * 1.1) * 0.015, spin.y, spin.z + Math.sin(t * 0.7) * 0.02);
+  squashV += (-140 * squash - 9 * squashV) * dt; squash += squashV * dt;
+  head.scale.set(1 - squash * 0.03, 1 + squash * 0.04, 1 - squash * 0.015);
+
+  if (face) {
+    nextBlink -= dt;
+    if (nextBlink < 0) { blink = 1; nextBlink = rand(2.2, 5); if (Math.random() < 0.15) nextBlink = 0.25; }
+    blink = Math.max(0, blink - dt * 7);
+    const b = Math.sin(blink * Math.PI);
+    grimace = Math.max(0, grimace - dt * 1.3);
+    const g = Math.min(1, grimace);
+    for (const e of eyes) {
+      e.squint = Math.max(0, e.squint - dt * 1.2);
+      const s = Math.min(1, e.squint);
+      const k = e.side < 0 ? SIDE_NEG : (SIDE_NEG === 'L' ? 'R' : 'L');
+      morph('eyeBlink_' + k, Math.max(b, s * 0.95, 0.14 - worry * 0.14));
+      morph('eyeSquint_' + k, 0.32 + s * 0.7);
+      morph('cheekSquint_' + k, 0.1 + s * 0.9);
+      morph('browDown_' + k, 0.15 + s * 0.9 - worry * 0.15);
+      morph('noseSneer_' + k, s * 0.7);
+      morph('eyeWide_' + k, worry * 0.45);
+      morph('browOuterUp_' + k, worry * 0.2);
+      const towards = (grimaceDir === e.side) ? 1 : 0.55;
+      morph('mouthStretch_' + k, g * 0.7 * towards);
+      morph('mouthUpperUp_' + k, g * 0.55 * towards);
+      morph('mouthFrown_' + k, g * 0.35 + worry * 0.35);
+      morph('mouthSmile_' + k, (k === 'R' ? 0.2 : 0.1) * (1 - g));
+      morph('mouthPress_' + k, 0.04 * (1 - g));
+      morph('mouthRollLower_' + k, 0);
+    }
+    morph('browInnerUp', worry * 0.85);
+    morph('jawOpen', g * 0.12 + worry * 0.05);
+    morph('mouthShrugLower', 0.12 * (1 - g));
+    morph('mouthRollLower', 0.1 * (1 - g));
+    morph('mouthFunnel', worry * 0.12);
+    // eyes track the patch while dragging, otherwise drift toward the cursor
+    const gx = (drag ? pointer.x * 0.5 : pointer.x * 0.22) - yaw * 0.35;
+    const gy = drag ? pointer.y * 0.3 : pointer.y * 0.12;
+    for (const [grp, r] of [[eyeL, eyeRest.L], [eyeR, eyeRest.R]]) {
+      grp.rotation.y += (r.y + THREE.MathUtils.clamp(gx, -0.45, 0.45) - grp.rotation.y) * Math.min(1, dt * 12);
+      grp.rotation.x += (r.x + THREE.MathUtils.clamp(-gy, -0.25, 0.25) - grp.rotation.x) * Math.min(1, dt * 12);
+    }
+  }
+
+  let anim = false;
+  for (const st of stickers) if (st.t < 1) { st.t = Math.min(1, st.t + dt * 6); anim = true; }
+  if (anim) syncStickers();
+  if (zits.length && face) hairU.uZitR.value = (0.04 + Math.sin(t * 5) * 0.004) / faceScale();
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+loadHead().then(() => { document.body.classList.add('ready'); }).catch((e) => { console.error(e); });
+tick();
