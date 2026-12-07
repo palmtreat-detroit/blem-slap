@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { loadFemaleHead } from './femhead.js';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -72,7 +73,7 @@ const hairU = {
   uStickM: { value: Array.from({ length: 24 }, () => new THREE.Matrix4()) },
   uStickI: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
   uZit: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uZitR: { value: 0.3 },
-  uStyle: { value: 0 }, uBlush: { value: 0 }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLipAmt: { value: 0 },
+  uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLipAmt: { value: 0 },
 };
 const MAX_STICK = 24;
 
@@ -80,7 +81,7 @@ const MAX_STICK = 24;
 const ZONE_GLSL = /* glsl */`
   varying vec3 vDir; varying vec3 vRest; varying vec3 vHead;
   uniform vec3 uHair; uniform float uHL, uHLBack, uSide, uCheekSide, uCheekFront;
-  uniform float uStyle, uStub, uBrowK, uLipAmt, uBlush; uniform vec3 uLipCol;
+  uniform float uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal; uniform vec3 uLipCol; uniform vec4 uLipBox;
   uniform sampler2D uAtlas; uniform sampler2D uTat; uniform sampler2D uTat2; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
   float hsh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -115,7 +116,7 @@ const ZONE_GLSL = /* glsl */`
     if (uStyle > 0.5) hairLen = 0.0; // slicked back: colour + gloss only
     float ax = abs(h.x);
     beard = 0.0; beardLen = 0.0; // clean-shaven
-    lips = (1.0 - smoothstep(0.8, 1.05, length(vec2(h.x / 0.215, (h.y + 0.43) / 0.085)))) * smoothstep(0.55, 0.7, h.z);
+    lips = (1.0 - smoothstep(0.8, 1.05, length(vec2((h.x - uLipBox.x) / uLipBox.z, (h.y - uLipBox.y) / uLipBox.w)))) * smoothstep(0.55, 0.7, h.z + 0.25 * uReal);
     // keep everything off the ears: generous bare ring, hair shortens as it nears it so shells never overhang
     vec3 e = vec3((abs(h.x) - 0.62) / 0.14, (h.y + 0.06) / 0.25, (h.z + 0.06) / 0.14);
     float el = length(e);
@@ -128,6 +129,7 @@ const ZONE_GLSL = /* glsl */`
     float by = 0.265 + (0.035 + 0.03 * uStyle) * sin(t * 3.14159) - 0.02 * t;
     float thick = mix(0.034, 0.012, t) * uBrowK;
     brow = smoothstep(thick, thick * 0.4, abs(h.y - by + jit * 0.01)) * smoothstep(0.06, 0.1, ax) * (1.0 - smoothstep(0.47, 0.52, ax)) * smoothstep(0.5, 0.65, h.z);
+    if (uReal > 0.5) { hair = 0.0; hairLen = 0.0; brow = 0.0; } // scanned head: real hair/brows are in its texture
   }
   // old-english face tattoo arched across the forehead, just above the brows
   float tatMask(){
@@ -215,7 +217,7 @@ function skinMaterial(map, color = SKIN_TINT) {
           // skin: subtle tone variation, warmer cheeks, darker lips
           float tone = vnoise(vHead * 7.0);
           diffuseColor.rgb *= mix(0.9, 1.08, tone);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.6, 0.6), lips);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.6, 0.6), lips * (1.0 - uReal));
           lipAmt = lips;
           diffuseColor.rgb = mix(diffuseColor.rgb, uLipCol, lips * uLipAmt);
           { // soft blush high on the cheekbones
@@ -250,7 +252,7 @@ function skinMaterial(map, color = SKIN_TINT) {
           vec3 pn2 = vec3(vnoise(pp * 0.25 + 3.1), vnoise(pp * 0.25 + 9.4), vnoise(pp * 0.25 + 27.2)) - 0.5;
           normal = normalize(normal + (pn * 0.13 + pn2 * 0.08) * (1.0 - stickAmt) * (1.0 - 0.55 * uBlush));
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor = mix(roughnessFactor, 0.16, lipAmt * uLipAmt); roughnessFactor = mix(roughnessFactor, 0.55, hairAmt * uStyle); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0)); { vec2 cq = vec2((abs(vHead.x) - 0.36) / 0.16, (vHead.y + 0.02) / 0.1); float glow = exp(-dot(cq, cq)) * smoothstep(0.4, 0.6, vHead.z); roughnessFactor = mix(roughnessFactor, mix(0.62, 0.3, glow), uBlush * (1.0 - lipAmt) * (1.0 - hairAmt)); }')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor = mix(roughnessFactor, 0.16, lipAmt * uLipAmt); roughnessFactor = mix(roughnessFactor, 0.55, hairAmt * uStyle); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0)); { vec2 cq = vec2((abs(vHead.x) - 0.36) / 0.16, (vHead.y + 0.02) / 0.1); float glow = exp(-dot(cq, cq)) * smoothstep(0.4, 0.6, vHead.z); roughnessFactor = mix(roughnessFactor, mix(0.62, 0.3, glow), uBlush * (1.0 - lipAmt) * (1.0 - hairAmt)); roughnessFactor = mix(roughnessFactor, max(roughnessFactor, mix(0.72, 0.45, glow)), uReal * (1.0 - lipAmt)); }')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt) * (1.0 - tatAmt * 0.85) * (1.0 - stbAmt * 0.6); material.specularColor *= (1.0 - tatAmt * 0.5) * (1.0 - stbAmt * 0.35); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; }');
   };
   return m;
@@ -402,8 +404,48 @@ async function loadHead() {
   });
   teeth?.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ map: o.material.map, color: 0xf4efe6, roughness: 0.3 }); });
 
-  applyLook();
+  maleRig = { root: model, face, M, eyeL, eyeR, eyeRest: { ...eyeRest }, toHeadM, cranC, radii, headBox, sideNeg: 'L', eyeMeshes: [...eyeTargets], real: false };
+  rig = maleRig;
+  await applyLook();
+  femalePromise = buildFemaleRig().catch((e) => { console.error('female head failed', e); });
 }
+
+// ---------------------------------------------------------------- the female head: a separate scanned model (see femhead.js)
+let maleRig = null, femRig = null, rig = null, femalePromise = null;
+async function buildFemaleRig() {
+  const F = await loadFemaleHead();
+  F.root.visible = false; head.add(F.root);
+  const f = F.face, g = f.geometry, pos = g.attributes.position, n = pos.count;
+  f.material = skinMaterial(F.headMap, 0xffffff);
+  f.material.normalMap = F.normalMap; f.material.normalScale.set(0.55, 0.55);
+  f.material.sheen = 0.12; f.material.clearcoat = 0.01; f.material.specularIntensity = 0.6;
+  // head space == her local space (baked in femhead.js)
+  const box = new THREE.Box3().setFromBufferAttribute(pos);
+  const cC = new THREE.Vector3(0, 0.17, (box.min.z + box.max.z) / 2 - 0.05);
+  const rad = new THREE.Vector3((box.max.x - box.min.x) / 2, 1.05, (box.max.z - box.min.z) / 2);
+  const dir = new Float32Array(n * 3), v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) { v.fromBufferAttribute(pos, i).sub(cC).divide(rad); dir.set([v.x, v.y, v.z], i * 3); }
+  g.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
+  g.setAttribute('aHead', pos.clone()); g.setAttribute('aRest', pos.clone());
+  for (const m of F.eyeMeshes) m.raycast = THREE.Mesh.prototype.raycast;
+  const lb = F.lipBox, lc = lb.getCenter(new THREE.Vector3()), ls = lb.getSize(new THREE.Vector3());
+  femRig = { root: F.root, face: f, M: f.morphTargetDictionary, eyeL: F.eyeL, eyeR: F.eyeR, eyeRest: { L: F.eyeL.rotation.clone(), R: F.eyeR.rotation.clone() },
+    toHeadM: new THREE.Matrix4(), cranC: cC, radii: rad, headBox: box, sideNeg: F.sideNeg, eyeMeshes: F.eyeMeshes, real: true,
+    hp: pos.array, skinAvg: F.skinAvg, lipAt: [lc.x + ls.x * 0.17, lb.min.y + ls.y * 0.3, lb.max.z], lip: new THREE.Vector4(lc.x, lc.y, ls.x * 0.55, ls.y * 0.6), parts: F };
+  return femRig;
+}
+function setRig(r) {
+  if (rig === r) return;
+  if (neckMesh) { head.remove(neckMesh); neckMesh.geometry.dispose(); neckMesh = null; }
+  for (const x of [maleRig, femRig]) if (x) x.root.visible = x === r;
+  rig = r;
+  face = r.face; M = r.M; eyeL = r.eyeL; eyeR = r.eyeR; eyeRest = r.eyeRest; SIDE_NEG = r.sideNeg;
+  toHeadM = r.toHeadM; cranC = r.cranC; radii = r.radii; headBox = r.headBox;
+  skinTargets.length = 0; skinTargets.push(face);
+  eyeTargets.length = 0; eyeTargets.push(...r.eyeMeshes);
+}
+// her photo texture remapped onto each tone (sRGB targets for the cheek average)
+const REAL_TONE = { deep: 0x6a412c, tan: 0xa06e50, light: 0xd2a48a };
 
 // ---------------------------------------------------------------- looks (skin tone × M/F)
 let toHeadM = null, cranC = null, radii = null, headBox = null;
@@ -421,9 +463,20 @@ const SEXES = {
 const NECK_K = (() => { const a = new THREE.Color(0x4a2a1e), b = new THREE.Color(SKIN_TINT); return [a.r / b.r, a.g / b.g, a.b / b.b]; })();
 const geoCache = new Map();
 
-function applyLook() {
+let lookBusy = false;
+async function applyLook() {
   const T = TONES[cur.tone], S = SEXES[cur.sex], key = cur.tone + cur.sex;
   peelAll?.(); if (typeof clearZits === 'function') clearZits();
+  if (cur.sex === 'f' && !femRig) {
+    if (lookBusy) return; lookBusy = true;
+    const hint = document.getElementById('hint'); if (hint) hint.textContent = 'SHE’S ON HER WAY…';
+    await (femalePromise ||= buildFemaleRig()); lookBusy = false;
+    if (!femRig) return;
+    return applyLook();
+  }
+  setRig(cur.sex === 'f' && femRig ? femRig : maleRig);
+  if (rig.real) return applyRealLook(T, S);
+  hairU.uReal.value = 0; hairU.uLipBox.value.set(0, -0.43, 0.215, 0.085);
   const g = face.geometry;
   let c = geoCache.get(key);
   if (!c) {
@@ -456,11 +509,36 @@ function applyLook() {
   const hint = document.getElementById('hint'); if (hint) hint.textContent = `DRAG A PATCH ONTO ${cur.sex === 'f' ? 'HER' : 'HIS'} FACE ↓`;
   if (document.getElementById('zitBtn').classList.contains('on')) spawnZits();
 }
+function applyRealLook(T, S) {
+  // scanned head: no sculpting, its own neck/hair/hoops; we add tone, makeup, tattoo, lip ring, body
+  const R = rig, avg = R.skinAvg, tgt = new THREE.Color(REAL_TONE[cur.tone]);
+  const lin = (x) => Math.pow(x, 2.2);
+  R.face.material.color.setRGB(tgt.r / lin(avg[0]), tgt.g / lin(avg[1]), tgt.b / lin(avg[2]), THREE.LinearSRGBColorSpace);
+  // hair/brow-dark parts of the texture only partly follow the tone
+  const hk = new THREE.Color().lerpColors(new THREE.Color(1, 1, 1), R.face.material.color, 0.45);
+  for (const m of [R.parts.vol, R.parts.hair]) m.material.color.copy(hk).multiplyScalar((cur.tone === 'light' ? 0.75 : 1) * (m === R.parts.vol ? 0.7 : 1));
+  R.parts.mouth.material.color.copy(hk);
+  hairU.uReal.value = 1; hairU.uLipBox.value.copy(R.lip);
+  hairU.uStyle.value = 1; hairU.uStub.value = 0; hairU.uBrowK.value = 0; hairU.uLipAmt.value = 0.55;
+  hairU.uLipCol.value.set({ deep: 0x6e2c2c, tan: 0x9a4446, light: 0xb65a64 }[cur.tone]);
+  hairU.uBlush.value = 1;
+  hairU.uTat2.value?.dispose(); hairU.uTat2.value = buildFaceMarks('f', true);
+  buildBody(S);
+  buildAccessories({ ...S, ownHoops: true, lipAt: R.lipAt }, T, R.hp);
+  buildBraids(T, R.hp, true);
+  const hint = document.getElementById('hint'); if (hint) hint.textContent = 'DRAG A PATCH ONTO HER FACE ↓';
+  if (document.getElementById('zitBtn').classList.contains('on')) spawnZits();
+}
 
-function faceMarksF(c, g, px, py, k) {
+function faceMarksF(c, g, px, py, k, real = false) {
   // winged liner on both eyes (outer corners at x ≈ ±0.37), tiny heart under the viewer's-right eye
   g.lineCap = 'round'; g.lineWidth = 6;
-  for (const sd of [-1, 1]) {
+  if (real) for (const sd of [-1, 1]) { // scanned head has real lashes: just a flick off the outer corner
+    g.lineWidth = 5; g.beginPath(); g.moveTo(px(sd * 0.27), py(0.152));
+    g.quadraticCurveTo(px(sd * 0.33), py(0.15), px(sd * 0.355), py(0.14));
+    g.lineTo(px(sd * 0.42), py(0.175)); g.lineTo(px(sd * 0.35), py(0.152)); g.stroke();
+  }
+  for (const sd of real ? [] : [-1, 1]) {
     g.beginPath(); g.moveTo(px(sd * 0.16), py(0.168));
     g.quadraticCurveTo(px(sd * 0.27), py(0.2), px(sd * 0.37), py(0.16));
     g.lineTo(px(sd * 0.43), py(0.198)); g.lineTo(px(sd * 0.36), py(0.172)); g.stroke();
@@ -490,6 +568,7 @@ function buildAccessories(S, T, hp) {
   const ice = new THREE.MeshPhysicalMaterial({ color: 0xe6f4ff, metalness: 0.2, roughness: 0, ior: 2.4, iridescence: 0.6, clearcoat: 1, envMapIntensity: 3, flatShading: true });
   const silver = new THREE.MeshPhysicalMaterial({ color: 0xe8e8ee, metalness: 1, roughness: 0.12, envMapIntensity: 2.4 });
   for (const sd of [-1, 1]) {
+    if (S.ownHoops) continue;
     if (S.style > 0.5) { // big gold hoops
       const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.009, 10, 48), gold);
       hoop.rotation.y = Math.PI / 2; hoop.position.set(sd * 0.64, -0.2 - 0.08, -0.07); accG.add(hoop);
@@ -502,7 +581,8 @@ function buildAccessories(S, T, hp) {
     // nearest lower-lip vertex, a little off-centre on the viewer's right
     let best = 1e9, idx = 0;
     for (let i = 0; i < hp.length / 3; i++) {
-      const d = (hp[i * 3] - 0.075) ** 2 + (hp[i * 3 + 1] + 0.47) ** 2 + ((hp[i * 3 + 2] - 1.0) * 0.5) ** 2;
+      const [lx, ly, lz] = S.lipAt || [0.075, -0.47, 1.0];
+      const d = (hp[i * 3] - lx) ** 2 + (hp[i * 3 + 1] - ly) ** 2 + ((hp[i * 3 + 2] - lz) * 0.5) ** 2;
       if (d < best) { best = d; idx = i; }
     }
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0055, 8, 32), silver);
@@ -521,9 +601,9 @@ const hairHyF = (th) => { // her hairline height around the head (must match the
   return hy;
 };
 let braidG = null;
-function buildBraids(T, hp) {
+function buildBraids(T, hp, skip = false) {
   if (braidG) { bust.remove(braidG); braidG.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); braidG = null; }
-  if (cur.sex !== 'f') return;
+  if (cur.sex !== 'f' || skip) return;
   let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
   const C = new THREE.Vector3(0, 0.12, -0.06);
   // body points in head space (head space == bust space at rest)
@@ -684,11 +764,11 @@ function updateLipRing() {
 }
 
 // face-wide sheet: x -0.75..0.75, y -0.65..0.85 in head space (1024px square)
-function buildFaceMarks(sex = 'm') {
+function buildFaceMarks(sex = 'm', real = false) {
   const c = document.createElement('canvas'); c.width = c.height = 1024;
   const g = c.getContext('2d'), px = (x) => ((x + 0.75) / 1.5) * 1024, py = (y) => ((0.85 - y) / 1.5) * 1024, k = 1024 / 1.5;
   g.strokeStyle = g.fillStyle = '#000'; g.lineJoin = 'round'; g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 2;
-  if (sex === 'f') return faceMarksF(c, g, px, py, k);
+  if (sex === 'f') return faceMarksF(c, g, px, py, k, real);
   // outlined teardrop under one eye
   { const x = px(-0.34), y = py(-0.015), h = 0.075 * k, w = 0.028 * k;
     g.lineWidth = 5; g.beginPath(); g.moveTo(x, y - h / 2);
@@ -1054,7 +1134,7 @@ function stickOn(hit, name) {
   for (const z of [...zits]) if (z.p.distanceTo(c) < size * 0.45 + 0.02 / faceScale()) { removeZit(z); covered++; }
   return covered;
 }
-window.__dbg = { stickers, hairU, camera, get face() { return face; }, get braidG() { return braidG; } };
+window.__dbg = { stickers, hairU, camera, scene, head, bust, get face() { return face; }, get braidG() { return braidG; } };
 function syncStickers() {
   hairU.uStickN.value = stickers.length;
   stickers.forEach((st, i) => {
