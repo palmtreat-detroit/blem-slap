@@ -109,12 +109,22 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {},
     const cut = isOpa ? NECK_CUT : BODY_CUT;
     for (let t = gr.start; t < gr.start + gr.count; t += 3) {
       if (WP[t * 3 + 1] < cut || WP[(t + 1) * 3 + 1] < cut || WP[(t + 2) * 3 + 1] < cut) continue;
-      if (isBody) { parts.body.push(t); continue; }
+      if (isBody) {
+        // her hoop earrings are modelled in the body atlas (plus crossed alpha cards in the hair atlas): both read as a doubled
+        // ring, so they are dropped and main.js hangs one real hoop from each lobe
+        const ex = (WP[t * 3] + WP[(t + 1) * 3] + WP[(t + 2) * 3]) / 3, ey = (WP[t * 3 + 1] + WP[(t + 1) * 3 + 1] + WP[(t + 2) * 3 + 1]) / 3, ez = (WP[t * 3 + 2] + WP[(t + 1) * 3 + 2] + WP[(t + 2) * 3 + 2]) / 3;
+        toH(hv.set(ex, ey, ez));
+        if (Math.abs(hv.x) > 0.4 && hv.y > -0.75 && hv.y < 0.1 && hv.z > -0.35 && hv.z < 0.45) continue;
+        parts.body.push(t); continue;
+      }
       const d = dom(t), cy = (WP[t * 3 + 1] + WP[(t + 1) * 3 + 1] + WP[(t + 2) * 3 + 1]) / 3, cz = (WP[t * 3 + 2] + WP[(t + 1) * 3 + 2] + WP[(t + 2) * 3 + 2]) / 3;
       const cx = (WP[t * 3] + WP[(t + 1) * 3] + WP[(t + 2) * 3]) / 3;
       if (isOpa) {
         const nearEye = Math.min(Math.hypot(cx - cL.x, cy - cL.y), Math.hypot(cx - cR.x, cy - cR.y)) < eyeR0 && cz > mid.z - 2;
         // the earring ring in the atlas is a separate card near the ear lobe: drop it
+        // her hoop earrings are crossed alpha cards hanging under the lobes (they read as a doubled ring): dropped, main.js adds one real hoop per ear
+        toH(hv.set(cx, cy, cz));
+        if (Math.abs(hv.x) > 0.4 && hv.y < -0.05 && hv.y > -0.9 && hv.z > -0.35 && hv.z < 0.4) continue;
         if (nearEye) parts.lash.push(t); else if (Math.abs(cx) < 8.5 || cy > 156) parts.hair.push(t);
         continue;
       }
@@ -190,7 +200,7 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {},
   if (hair) { hair.visible = OWN_HAIR; face.add(hair); }
 
   // her own neck/shoulders/top. Skin texels follow the chosen tone (main.js sets uTint); clothing keeps its colour
-  const bodyMat = new THREE.MeshStandardMaterial({ map: bodyMap, roughness: 0.75 });
+  const bodyMat = new THREE.MeshStandardMaterial({ map: bodyMap, roughness: 0.75, side: THREE.DoubleSide }); // double-sided: seams show cloth, not background
   bodyMat.userData.u = { uTint: { value: new THREE.Color(1, 1, 1) }, uSkinRef: { value: new THREE.Vector3() } };
   bodyMat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, bodyMat.userData.u);

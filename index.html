@@ -101,16 +101,42 @@
     .btns { bottom:calc(2 * min(15vw,62px) + 58px); }
     .hint { bottom:calc(2 * min(15vw,62px) + 104px); }
   }
-  .looks { position:fixed; top:16px; left:16px; z-index:5; display:flex; flex-direction:column; gap:7px; align-items:flex-start; }
-  .looks .row { display:flex; gap:7px; }
-  .sw { width:30px; height:30px; border-radius:50%; border:3px solid var(--ink); box-shadow:2px 2px 0 var(--ink); cursor:pointer; padding:0; }
-  .sw.on { outline:3px solid #fff; outline-offset:1px; }
-  .sex .btn { font-size:15px; padding:4px 10px 2px; }
-  .pk { gap:5px; } .pk .btn { font-size:13px; padding:4px 8px 2px; background:#fbf7ef; }
-  .pk .btn.on { background:var(--ink); color:var(--pk,#fff); box-shadow:3px 3px 0 var(--pk2,var(--hot)); }
+  /* --- look picker: a big, obvious "mix & match" panel (marketing: every artist + pack should get tried) --- */
+  .looks { position:fixed; top:14px; left:14px; z-index:5; display:flex; flex-direction:column; gap:8px; align-items:flex-start;
+    background:#fbf7ef; color:var(--ink); border:3px solid var(--ink); border-radius:18px; box-shadow:6px 6px 0 var(--hot); padding:10px 12px 9px; transform:rotate(-1.5deg); }
+  .looks::before { content:""; position:absolute; inset:5px; border:2px dashed var(--pk,#2ec4b6); border-radius:13px; pointer-events:none; }
+  .looks .row { display:flex; gap:8px; align-items:center; position:relative; }
+  .looks .lbl { font-family:Bangers; font-size:16px; letter-spacing:2px; line-height:1; display:flex; gap:10px; align-items:center; width:100%; justify-content:space-between; }
+  .looks .tried { font-weight:normal; font-size:12px; letter-spacing:1px; background:var(--ink); color:var(--sun); border-radius:6px; padding:3px 6px 1px; white-space:nowrap; }
+  .looks .tried.pop { animation:triedPop .5s cubic-bezier(.2,1.8,.4,1); }
+  @keyframes triedPop { 0% { transform:scale(1.6) rotate(-6deg); background:var(--hot); color:#fff; } }
+  .looks .mix { font:11px/1.1 system-ui,sans-serif; font-weight:700; letter-spacing:1px; opacity:.7; }
+  .sw { width:40px; height:40px; border-radius:50%; border:3px solid var(--ink); box-shadow:2px 2px 0 var(--ink); cursor:pointer; padding:0; transition:transform .15s; }
+  .sw:hover { transform:scale(1.12); }
+  .sw.on { outline:3px solid var(--hot); outline-offset:2px; }
+  .sex .btn { font-size:21px; padding:6px 14px 3px; background:#fff; }
+  .sex .btn.on, .pk .btn.on { background:var(--ink); color:var(--pk,#fff); box-shadow:3px 3px 0 var(--pk2,var(--hot)); }
+  .pk { gap:7px; } .pk .btn { font-size:16px; padding:4px 10px 3px 6px; background:#fff; display:flex; align-items:center; gap:5px; }
+  .pk .btn img { width:30px; height:30px; object-fit:contain; pointer-events:none; }
+  .looks .btn:hover:not(.on) { background:var(--sun); }
+  .looks.wiggle { animation:wiggle .9s ease; }
+  @keyframes wiggle { 15% { transform:rotate(-5deg) scale(1.05); } 30% { transform:rotate(2deg) scale(1.05); } 45% { transform:rotate(-4deg) scale(1.04); } 60% { transform:rotate(-1.5deg) scale(1); } }
+  /* suggestion toast: points at an untried artist/pack combo, one tap applies it */
+  .nudge { position:fixed; z-index:6; left:50%; bottom:64px; transform:translate(-50%, 30px) rotate(-2deg); opacity:0; pointer-events:none; cursor:pointer;
+    font-family:Bangers; font-size:21px; letter-spacing:1.5px; color:var(--ink); background:var(--sun); border:3px solid var(--ink); border-radius:12px;
+    box-shadow:5px 5px 0 var(--hot); padding:8px 16px 5px; transition:opacity .35s, transform .45s cubic-bezier(.2,1.6,.4,1); white-space:nowrap; }
+  .nudge.show { opacity:1; pointer-events:auto; transform:translate(-50%, 0) rotate(-2deg); }
+  .nudge small { display:block; font:11px system-ui,sans-serif; font-weight:700; letter-spacing:1px; opacity:.75; }
   #zitHud { top:132px; }
   @media (max-width:760px), (max-aspect-ratio:1/1) {
-    .looks { top:12px; left:10px; gap:5px; } .sw { width:22px; height:22px; border-width:2px; } .sex .btn { font-size:12px; padding:3px 7px 1px; } .pk { position:fixed; top:12px; right:10px; flex-direction:column; align-items:stretch; gap:5px; } .pk .btn { font-size:11px; padding:3px 6px 1px; }
+    .looks { top:68px; left:50%; transform:translateX(-50%) rotate(-1deg); align-items:center; gap:5px; padding:6px 9px 6px; border-radius:14px; box-shadow:4px 4px 0 var(--hot); }
+    .looks .lbl:nth-of-type(3) { display:none; } .looks .lbl { justify-content:center; }
+    .plate { display:none; }
+    .looks::before { inset:4px; border-radius:10px; }
+    .looks .lbl { font-size:12px; } .looks .tried { font-size:10px; } .looks .mix { display:none; }
+    .sw { width:28px; height:28px; border-width:2px; } .sex .btn { font-size:15px; padding:4px 9px 2px; }
+    .pk { gap:5px; } .pk .btn { font-size:12px; padding:3px 7px 2px 4px; gap:3px; } .pk .btn img { width:20px; height:20px; }
+    .nudge { font-size:16px; bottom:250px; }
     #zitHud { top:auto; bottom:calc(min(15vw,62px) + 40px); left:10px; font-size:16px; }
   }
   /* --- decluttered desktop layout --- */
@@ -118,13 +144,16 @@
     .rail { gap:6px; padding:12px 9px; border-radius:18px; }
     .patch { width:clamp(48px, 7.4vh, 66px); height:clamp(48px, 7.4vh, 66px); }
     #railL { left:18px; } #railR { right:18px; }
-    .looks { top:14px; left:14px; gap:8px; }
-    .sw { width:26px; height:26px; }
+    #railL { top:calc(50% + min(70px, 6vh)); }
+    .nudge { bottom:96px; }
     .plate { left:18px; bottom:14px; min-width:0; width:260px; padding:6px 16px 8px; box-shadow:4px 4px 0 var(--hot); }
     .plate .name { font-size:22px; }
     .hint { right:auto; left:50%; bottom:22px; transform:translateX(-50%); animation-name:bobC; font-size:18px; }
     #zitHud { top:auto; bottom:60px; left:50%; transform:translateX(-50%); font-size:18px; }
     .credit { bottom:4px; }
+  }
+  @media (min-width:761px) and (min-aspect-ratio:1/1) and (max-width:1150px), (min-width:761px) and (min-aspect-ratio:1/1) and (max-height:720px) {
+    .looks { transform:rotate(-1.5deg) scale(.8); transform-origin:top left; }
   }
   .stats { grid-template-columns:auto 1fr auto; }
   .stats b { font-family:Bangers; font-weight:normal; color:var(--sun); font-size:13px; letter-spacing:1px; }
@@ -170,7 +199,7 @@
   .lzit.pop { animation:zout .25s ease-in forwards; pointer-events:none; }
   @keyframes zout { to { transform:scale(1.8); opacity:0; } }
 
-  /* --- reward: coupon after 3 completed games --- */
+  /* --- reward: coupon after 2 completed games --- */
   #reward { position:fixed; inset:0; z-index:50; display:none; place-items:center; background:rgba(13,10,18,.6); padding:16px; }
   #reward.show { display:grid; animation:fadeIn .3s ease; }
   @keyframes fadeIn { from { opacity:0; } }
@@ -201,24 +230,28 @@
 <canvas id="c"></canvas>
 
 <header><div class="logo"><img src="brand/blemink-logo.png" alt="BlemInk"><span>SLAP</span></div><div class="sub">· SELECT YOUR PATCH ·</div></header>
-<div class="looks">
+<div class="looks" id="picker">
+  <div class="lbl">PICK YOUR ARTIST <b class="tried" id="tried" title="Looks you've tried">1/18 LOOKS</b></div>
   <div class="row">
-  <div class="row" id="tones">
-    <button class="sw on" data-tone="deep" style="background:#5a3426" title="Deep skin tone"></button>
-    <button class="sw" data-tone="tan" style="background:#a8714f" title="Tan skin tone"></button>
-    <button class="sw" data-tone="light" style="background:#efc9b0" title="Light skin tone"></button>
+    <div class="row sex" id="sexes">
+      <button class="btn on" data-sex="m" title="Male artist">HIM</button>
+      <button class="btn" data-sex="f" title="Female artist">HER</button>
+    </div>
+    <div class="row" id="tones">
+      <button class="sw on" data-tone="deep" style="background:#5a3426" title="Deep skin tone"></button>
+      <button class="sw" data-tone="tan" style="background:#a8714f" title="Tan skin tone"></button>
+      <button class="sw" data-tone="light" style="background:#e2b08e" title="Light skin tone"></button>
+    </div>
   </div>
-  <div class="row sex" id="sexes">
-    <button class="btn on" data-sex="m" title="Male">M</button>
-    <button class="btn" data-sex="f" title="Female">F</button>
-  </div>
-  </div>
+  <div class="lbl">PICK YOUR PACK</div>
   <div class="row pk" id="packs">
-    <button class="btn on" data-pack="street" title="Street pack">STREET</button>
-    <button class="btn" data-pack="goth" title="Goth pack">GOTH</button>
-    <button class="btn" data-pack="trad" title="Traditional pack">TRAD</button>
+    <button class="btn on" data-pack="street" title="Street pack"><img src="patches/spade.png" alt="">STREET</button>
+    <button class="btn" data-pack="goth" title="Goth pack"><img src="patches/goth/skull.png" alt="">GOTH</button>
+    <button class="btn" data-pack="trad" title="Traditional pack"><img src="patches/trad/rose.png" alt="">TRAD</button>
   </div>
+  <div class="mix">MIX &amp; MATCH · 6 ARTISTS × 3 PACKS</div>
 </div>
+<button class="nudge" id="nudge" type="button"></button>
 <div id="zitHud">ZITS LEFT: <b id="zitN">0</b></div>
 <div class="btns">
   <button class="btn" id="zitBtn" title="Spawn some cartoon zits to cover">BLEM MODE</button>
@@ -251,12 +284,12 @@
 <div id="reward" role="dialog" aria-modal="true" aria-labelledby="rwT">
   <div class="tix">
     <button class="x" id="rwX" aria-label="Close">×</button>
-    <h2 id="rwT">3 FACES INKED.<br>YOU EARNED THIS.</h2>
+    <h2 id="rwT">2 FACES INKED.<br>YOU EARNED THIS.</h2>
     <p>Real patches, real discount. Tap the code to copy it.</p>
     <div class="code" id="rwCode" title="Copy code"></div>
     <div class="row">
       <a class="btn" id="rwShop" href="#" target="_top">SHOP PATCHES</a>
-      <button class="btn" id="rwMore">KEEP SLAPPIN'</button>
+      <button class="btn" id="rwMore">TRY A NEW LOOK</button>
     </div>
     <small id="rwFine"></small>
   </div>
@@ -264,9 +297,9 @@
 <script>
 /* Shopify embed config: a theme section can set window.BLEM_CONFIG before this script (see SHOPIFY.md). */
 (() => {
-  const C = Object.assign({ couponCode: 'SLAP15', couponText: '15% OFF', winsForCoupon: 3,
+  const C = Object.assign({ couponCode: 'SLAP15', couponText: '15% OFF', winsForCoupon: 2,
     shopUrl: 'https://blemink.com', redirect: '/collections/all', fine: 'One use per customer. Exclusions may apply.' }, window.BLEM_CONFIG || {});
-  // iframe embeds can't set window.BLEM_CONFIG: same keys as URL params (?couponCode=X&couponText=...&winsForCoupon=3)
+  // iframe embeds can't set window.BLEM_CONFIG: same keys as URL params (?couponCode=X&couponText=...&winsForCoupon=2)
   const q = new URLSearchParams(location.search);
   for (const k of Object.keys(C)) if (q.has(k)) C[k] = k === 'winsForCoupon' ? +q.get(k) : q.get(k);
   window.BLEM_CONFIG = C;
@@ -313,6 +346,7 @@
   // ---- coupon reward
   const KEY = 'blemink_slap_wins', rw = document.getElementById('reward'), codeEl = document.getElementById('rwCode');
   codeEl.textContent = C.couponCode;
+  document.getElementById('rwT').innerHTML = C.winsForCoupon + ' FACE' + (C.winsForCoupon === 1 ? '' : 'S') + ' INKED.<br>YOU EARNED THIS.';
   document.getElementById('rwFine').textContent = C.fine;
   document.getElementById('rwShop').href = C.shopUrl.replace(/\/$/, '') + '/discount/' + encodeURIComponent(C.couponCode) + '?redirect=' + encodeURIComponent(C.redirect);
   const close = () => rw.classList.remove('show');
@@ -330,6 +364,6 @@
   };
 })();
 </script>
-<script type="module" src="./main.js?v=91"></script>
+<script type="module" src="./main.js?v=107"></script>
 </body>
 </html>

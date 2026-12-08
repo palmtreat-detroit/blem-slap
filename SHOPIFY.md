@@ -75,7 +75,7 @@ block. Nothing in the game changes.
    e.g. `SLAP15` at 15% off, limited to one use per customer. **The placeholder `SLAP15` does nothing until this code exists.**
 2. Put the same code in the section setting (or in `window.BLEM_CONFIG`, below).
 
-The coupon appears after `winsForCoupon` completed games (default 3; it counts in the visitor's browser).
+The coupon appears after `winsForCoupon` completed games (default 2; it counts in the visitor's browser).
 Its **SHOP PATCHES** button links to `shopUrl/discount/CODE?redirect=/collections/all`. Shopify's `/discount/CODE` link applies the code
 to the cart automatically, then redirects. It opens with `target="_top"`, so it leaves the iframe and opens on the storefront.
 
@@ -87,12 +87,12 @@ All keys are optional:
 |---|---|---|
 | `couponCode` | `SLAP15` | must exist in Shopify Discounts |
 | `couponText` | `15% OFF` | big text on the coupon card |
-| `winsForCoupon` | `3` | completed games before the coupon shows |
+| `winsForCoupon` | `2` | completed games before the coupon shows |
 | `shopUrl` | `https://blemink.com` | base for the `/discount/CODE` link |
 | `redirect` | `/collections/all` | where the discount link lands |
 | `fine` | `One use per customer. Exclusions may apply.` | small print |
 
-* **Iframe embed:** pass them as URL parameters, e.g. `index.html?couponCode=SLAP15&winsForCoupon=3`.
+* **Iframe embed:** pass them as URL parameters, e.g. `index.html?couponCode=SLAP15&winsForCoupon=2`.
 * **Same-page embed** (the files served from your own domain and included directly): set them before the game script runs:
   ```html
   <script>window.BLEM_CONFIG = { couponCode: 'SLAP15', couponText: '15% OFF', shopUrl: 'https://blemink.com' };</script>
