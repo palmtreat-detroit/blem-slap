@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
 <title>BlemInk Slap</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<!-- start the critical downloads before main.js is even parsed -->
+<link rel="preload" href="models/m004/head.fbz" as="fetch" crossorigin="anonymous" />
+<link rel="preload" href="models/m004/head_color.webp" as="image" crossorigin="anonymous" />
+<link rel="preload" href="models/m004/opacity.webp" as="image" crossorigin="anonymous" />
+
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=UnifrakturMaguntia&family=Grenze+Gotisch:wght@700&display=swap" rel="stylesheet" />
 <style>
   :root { --ink:#0d0a12; --hot:#ff3da8; --sun:#ffc531; --cyan:#3fe0ff; }
@@ -137,6 +143,49 @@
   @media (min-width:761px) and (min-aspect-ratio:1/1) { .hint::before { content:'← '; } .hint::after { content:' →'; } }
   .credit { position:fixed; right:10px; bottom:6px; z-index:2; font:10px/1.2 system-ui, sans-serif; color:rgba(255,255,255,.55); pointer-events:none; }
   @media (max-width:760px), (max-aspect-ratio:1/1) { .credit { display:none; } }
+
+  /* --- loader: shows instantly (pure HTML/CSS), pop-the-zit mini game while the scan downloads --- */
+  canvas#c { opacity:0; transform:scale(1.06); transition:opacity .5s ease, transform .7s cubic-bezier(.2,1.6,.4,1); }
+  body.ready canvas#c { opacity:1; transform:none; }
+  #load { position:fixed; inset:0; z-index:40; display:grid; place-items:center; transition:opacity .45s ease, transform .45s ease; touch-action:manipulation; }
+  header, .rail, .plate, .btns, .looks, .hint, #zitHud { transition:opacity .5s ease .15s; }
+  body:not(.ready) :is(header, .rail, .plate, .btns, .looks, .hint, .credit) { opacity:0; pointer-events:none; }
+  body.ready #load { opacity:0; transform:scale(1.12); pointer-events:none; }
+  #load .card { text-align:center; pointer-events:none; }
+  #load .logo { transform:rotate(-3deg); animation:wob 1.6s ease-in-out infinite; }
+  @keyframes wob { 50% { transform:rotate(2deg) scale(1.04); } }
+  .ring { --p:0; position:relative; width:clamp(120px,22vmin,170px); aspect-ratio:1; margin:26px auto 14px; border-radius:50%;
+    background:conic-gradient(var(--hot) calc(var(--p)*1%), rgba(255,255,255,.18) 0); border:4px solid var(--ink); box-shadow:6px 6px 0 var(--ink); }
+  .ring::before { content:""; position:absolute; inset:12px; border-radius:50%; background:#fbf7ef; border:3px solid var(--ink); }
+  .ring::after { content:""; position:absolute; inset:18px; border-radius:50%; border:2px dashed #2ec4b6; animation:spin 9s linear infinite; }
+  .ring b { position:absolute; inset:0; display:grid; place-items:center; z-index:1; font-family:Bangers,Impact; font-weight:normal;
+    font-size:clamp(30px,6vmin,44px); color:var(--ink); letter-spacing:1px; }
+  .quip { font-family:Bangers,Impact; letter-spacing:3px; font-size:clamp(15px,2.4vmin,20px); color:var(--sun); text-shadow:2px 2px 0 var(--ink); min-height:1.3em; }
+  .tap { margin-top:6px; font:12px/1.3 system-ui,sans-serif; letter-spacing:1px; color:rgba(255,255,255,.75); }
+  .tap b { color:#fff; font-family:Bangers; font-size:15px; font-weight:normal; letter-spacing:1px; }
+  .lzit { position:absolute; width:46px; height:46px; margin:-23px 0 0 -23px; border-radius:50%; cursor:pointer; border:3px solid var(--ink);
+    background:radial-gradient(circle at 38% 34%, #fff6c8 0 14%, #ffd56a 22%, #ff6a6a 52%, #c8304a 80%); box-shadow:3px 3px 0 var(--ink);
+    animation:zin .35s cubic-bezier(.2,1.8,.4,1) both, drift 3.2s ease-in-out infinite alternate; }
+  @keyframes zin { from { transform:scale(0); } }
+  @keyframes drift { to { translate:0 -14px; } }
+  .lzit.pop { animation:zout .25s ease-in forwards; pointer-events:none; }
+  @keyframes zout { to { transform:scale(1.8); opacity:0; } }
+
+  /* --- reward: coupon after 3 completed games --- */
+  #reward { position:fixed; inset:0; z-index:50; display:none; place-items:center; background:rgba(13,10,18,.6); padding:16px; }
+  #reward.show { display:grid; animation:fadeIn .3s ease; }
+  @keyframes fadeIn { from { opacity:0; } }
+  #reward .tix { position:relative; width:min(420px,92vw); background:#fbf7ef; color:var(--ink); border:4px solid var(--ink); border-radius:22px;
+    box-shadow:8px 8px 0 var(--hot); padding:26px 24px 20px; text-align:center; transform:rotate(-2deg); animation:tixIn .6s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes tixIn { from { transform:rotate(-14deg) scale(.3); } }
+  #reward .tix::before { content:""; position:absolute; inset:8px; border:2px dashed #2ec4b6; border-radius:15px; pointer-events:none; }
+  #reward h2 { margin:0; font-family:Bangers; font-weight:normal; letter-spacing:2px; font-size:clamp(28px,7vw,40px); line-height:.95; color:var(--hot); -webkit-text-stroke:1.5px var(--ink); }
+  #reward p { margin:10px 0 14px; font:15px/1.35 system-ui,sans-serif; }
+  #reward .code { display:inline-block; font-family:Anton,Impact; font-size:28px; letter-spacing:4px; padding:8px 18px; border:3px dashed var(--ink); border-radius:10px; background:#fff; cursor:pointer; }
+  #reward .row { display:flex; gap:10px; justify-content:center; margin-top:16px; flex-wrap:wrap; }
+  #reward a.btn { text-decoration:none; }
+  #reward .x { position:absolute; top:10px; right:14px; background:none; border:0; font:28px/1 Bangers; color:var(--ink); cursor:pointer; z-index:1; }
+  #reward small { display:block; margin-top:12px; font:11px system-ui,sans-serif; opacity:.6; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -144,6 +193,9 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.176.0/examples/jsm/"
 } }
 </script>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.core.js" crossorigin />
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.module.js" crossorigin />
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.176.0/examples/jsm/loaders/FBXLoader.js" crossorigin />
 </head>
 <body>
 <div id="bg"><canvas id="spat"></canvas></div>
@@ -188,6 +240,92 @@
 <div id="win"><div class="stamp">BLEMISHES<br>SUCCESSFULLY<br><em>INKED</em></div></div>
 
 <div class="credit">Concept demo · heads: three.js “facecap” example (Bannaflak) · Microsoft Rocketbox (MIT)</div>
-<script type="module" src="./main.js?v=51"></script>
+
+<div id="load" aria-live="polite">
+  <div class="card">
+    <div class="logo"><img src="brand/blemink-logo.png" alt="BlemInk" fetchpriority="high"><span>SLAP</span></div>
+    <div class="ring" id="ring"><b id="pct">0%</b></div>
+    <div class="quip" id="quip">PREPPING THE CANVAS…</div>
+    <div class="tap">pop zits while you wait · <b id="popN">0</b> popped</div>
+  </div>
+</div>
+<div id="reward" role="dialog" aria-modal="true" aria-labelledby="rwT">
+  <div class="tix">
+    <button class="x" id="rwX" aria-label="Close">×</button>
+    <h2 id="rwT">3 FACES INKED.<br>YOU EARNED THIS.</h2>
+    <p>Real patches, real discount. Tap the code to copy it.</p>
+    <div class="code" id="rwCode" title="Copy code"></div>
+    <div class="row">
+      <a class="btn" id="rwShop" href="#" target="_top">SHOP PATCHES</a>
+      <button class="btn" id="rwMore">KEEP SLAPPIN'</button>
+    </div>
+    <small id="rwFine"></small>
+  </div>
+</div>
+<script>
+/* Shopify embed config: a theme section can set window.BLEM_CONFIG before this script (see SHOPIFY.md). */
+(() => {
+  const C = Object.assign({ couponCode: 'SLAP15', couponText: '15% OFF', winsForCoupon: 3,
+    shopUrl: 'https://blemink.com', redirect: '/collections/all', fine: 'One use per customer. Exclusions may apply.' }, window.BLEM_CONFIG || {});
+  window.BLEM_CONFIG = C;
+
+  // ---- loader: progress ring eases toward the real value and creeps on its own, so it never looks frozen
+  const ring = document.getElementById('ring'), pct = document.getElementById('pct'), quip = document.getElementById('quip'), load = document.getElementById('load');
+  const QUIPS = ['PREPPING THE CANVAS…', 'MIXING THE INK…', 'FINDING THE BREAKOUT…', 'WARMING UP THE SLAP HAND…', 'STACKING THE PATCH PACKS…', 'ALMOST INKED…'];
+  let target = 0.04, shown = 0, qi = 0, done = false;
+  addEventListener('blem:progress', (e) => { target = Math.max(target, e.detail.f); });
+  setInterval(() => { if (!done) quip.textContent = QUIPS[++qi % QUIPS.length]; }, 1900);
+  (function step() {
+    if (done) return;
+    if (target < 0.9) target = Math.min(0.9, target + 0.0008); // slow creep while bytes are in flight
+    shown += (target - shown) * 0.08;
+    const p = Math.round(shown * 100); ring.style.setProperty('--p', p); pct.textContent = p + '%';
+    requestAnimationFrame(step);
+  })();
+  new MutationObserver(() => { if (document.body.classList.contains('ready') && !done) {
+    done = true; ring.style.setProperty('--p', 100); pct.textContent = '100%'; quip.textContent = 'SLAP TIME!';
+    setTimeout(() => load.remove(), 600); clearInterval(zt);
+  } }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
+  // ---- pop-the-zit while loading
+  let popped = 0; const popN = document.getElementById('popN');
+  const words = ['POP!', 'SPLAT!', 'BLEM!', 'GOT IT!'];
+  function zit() {
+    if (done || load.querySelectorAll('.lzit').length >= 5) return;
+    const z = document.createElement('div'); z.className = 'lzit';
+    const a = Math.random() * Math.PI * 2, r = 0.28 + Math.random() * 0.17;
+    z.style.left = (50 + Math.cos(a) * r * 100 * Math.min(1, innerHeight / innerWidth + 0.25)) + '%'; z.style.top = (50 + Math.sin(a) * r * 100) + '%';
+    z.style.animationDelay = '0s,' + (Math.random() * -3) + 's';
+    z.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault(); z.classList.add('pop'); popN.textContent = ++popped; setTimeout(() => z.remove(), 260);
+      const w = document.createElement('div'); w.className = 'burst'; w.style.left = ev.clientX + 'px'; w.style.top = ev.clientY + 'px'; w.style.setProperty('--r', (Math.random() * 20 - 10) + 'deg');
+      w.innerHTML = '<span>' + words[popped % words.length] + '</span>'; document.body.appendChild(w); setTimeout(() => w.remove(), 760);
+      navigator.vibrate?.(12);
+    });
+    load.appendChild(z);
+  }
+  const zt = setInterval(zit, 650); setTimeout(zit, 150);
+
+  // ---- coupon reward
+  const KEY = 'blemink_slap_wins', rw = document.getElementById('reward'), codeEl = document.getElementById('rwCode');
+  codeEl.textContent = C.couponCode;
+  document.getElementById('rwFine').textContent = C.fine;
+  document.getElementById('rwShop').href = C.shopUrl.replace(/\/$/, '') + '/discount/' + encodeURIComponent(C.couponCode) + '?redirect=' + encodeURIComponent(C.redirect);
+  const close = () => rw.classList.remove('show');
+  document.getElementById('rwX').onclick = close; document.getElementById('rwMore').onclick = close;
+  rw.addEventListener('pointerdown', (e) => { if (e.target === rw) close(); });
+  codeEl.onclick = async () => { try { await navigator.clipboard.writeText(C.couponCode); codeEl.textContent = 'COPIED!'; setTimeout(() => codeEl.textContent = C.couponCode, 1200); } catch {} };
+  const get = () => { try { return +localStorage.getItem(KEY) || 0; } catch { return 0; } };
+  window.BlemReward = {
+    win() {
+      const n = get() + 1; try { localStorage.setItem(KEY, n); } catch {}
+      dispatchEvent(new CustomEvent('blem:win', { detail: { wins: n } })); // analytics hook
+      if (n === C.winsForCoupon) { rw.classList.add('show'); dispatchEvent(new CustomEvent('blem:coupon', { detail: { code: C.couponCode } })); }
+    },
+    show() { rw.classList.add('show'); }, reset() { try { localStorage.removeItem(KEY); } catch {} },
+  };
+})();
+</script>
+<script type="module" src="./main.js?v=56"></script>
 </body>
 </html>

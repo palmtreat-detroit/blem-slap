@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=45';
+import { loadFemaleHead } from './femhead.js?v=46';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -21,7 +21,9 @@ const PACK_ORDER = ['street', 'goth', 'trad'];
 const PATCHES = PACK_ORDER.flatMap((k) => PACKS[k]); // atlas slot = index here (10 per row, one row per pack)
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// phones: cap the render resolution (fill-rate bound; the scans' skin shader is heavy at 3x)
+const IS_MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth <= 760;
+renderer.setPixelRatio(Math.min(devicePixelRatio, IS_MOBILE ? 1.5 : 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
 const scene = new THREE.Scene();
@@ -74,7 +76,7 @@ const hairU = {
   uStickM: { value: Array.from({ length: 24 }, () => new THREE.Matrix4()) },
   uStickI: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
   uZit: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uZitR: { value: 0.3 },
-  uOwnHair: { value: 0 }, uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLidCol: { value: new THREE.Vector3(0.5, 0.3, 0.22) }, uLipAmt: { value: 0 },
+  uOwnHair: { value: 0 }, uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLidCol: { value: new THREE.Vector3(0.5, 0.3, 0.22) }, uLipAmt: { value: 0 }, uFHL: { value: new THREE.Vector3(0.62, -0.04, 0.16) },
 };
 const MAX_STICK = 24;
 
@@ -82,7 +84,7 @@ const MAX_STICK = 24;
 const ZONE_GLSL = /* glsl */`
   varying vec3 vDir; varying vec3 vRest; varying vec3 vHead;
   uniform vec3 uHair; uniform float uHL, uHLBack, uSide, uCheekSide, uCheekFront;
-  uniform float uOwnHair, uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal; uniform vec3 uLipCol, uLidCol; uniform vec4 uLipBox;
+  uniform float uOwnHair, uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal; uniform vec3 uFHL; uniform vec3 uLipCol, uLidCol; uniform vec4 uLipBox;
   uniform sampler2D uAtlas; uniform sampler2D uTat; uniform sampler2D uTat2; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
   float hsh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -244,6 +246,17 @@ function skinMaterial(map, color = SKIN_TINT) {
             ownH = uOwnHair * max(clamp(blond, 0.0, 1.0) * (1.0 - faceOv) * smoothstep(1.0, 1.25, earQ) * smoothstep(-0.55, -0.4, vHead.y), hair);
             ownH = max(ownH, uOwnHair * (1.0 - faceOv) * smoothstep(1.0, 1.25, earQ) * max(smoothstep(0.0, 0.06, vHead.y - mix(0.1, 0.5, smoothstep(0.05, 0.4, vHead.z))), smoothstep(-0.05, -0.2, vHead.z) * smoothstep(-0.45, -0.3, vHead.y))); // whole scalp
             vec3 dk = vec3(0.075, 0.048, 0.032) * (0.45 + 2.2 * dot(sc, vec3(0.333))); // dark brown-black, keeping the strand detail
+            if (uOwnHair > 0.5) { // her photo has a dark painted root band + blurry blobs under the hair: one clean, soft hairline instead
+              float thH = atan(abs(vHead.x), vHead.z + 0.02);
+              float hyF = uFHL.x + uFHL.y * smoothstep(0.2, 1.2, thH);
+              float wisp = (vnoise(vec3(vHead.x * 240.0, vHead.y * 9.0, vHead.z * 240.0)) - 0.5) * 0.022 + (vnoise(vHead * 30.0) - 0.5) * 0.02;
+              float scalpF = smoothstep(hyF - 0.006, hyF + 0.028, vHead.y + wisp);
+              float front = smoothstep(-0.1, 0.15, vHead.z) * (1.0 - smoothstep(1.3, 1.5, thH));
+              float below = (1.0 - scalpF) * front * smoothstep(hyF - uFHL.z, hyF - uFHL.z * 0.5, vHead.y);
+              vec3 skinC = diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(0.002)) * uLidCol * 1.25;
+              diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb, skinC * 0.97), below);
+              ownH = mix(ownH, scalpF, front);
+            }
             diffuseColor.rgb = mix(diffuseColor.rgb, dk, ownH);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.04, 0.018) * (0.6 + dot(sc, vec3(0.5))), uOwnHair * faceOv * smoothstep(0.11, 0.06, length(vec2(abs(vHead.x) - 0.23, vHead.y - 0.12))) * smoothstep(0.09, 0.04, max(sc.r, max(sc.g, sc.b)) - min(sc.r, min(sc.g, sc.b)) + max(sc.r - sc.b, 0.0)) * smoothstep(0.78, 0.62, dot(sc, vec3(0.333)))); // dark irises (grey/blue, low-sat texels by the eyes)
           }
@@ -385,17 +398,37 @@ function sculptFace(toHead, P) {
 }
 
 // scanned eyes: the front cap of the eyeball (eye-local position) is the iris -> dark brown, pupil darker
+// The scan's eye texture reads as one flat grey-brown disc in this lighting, so the eye is painted procedurally:
+// eye-local position (the group pivots at the eyeball centre, +z = gaze) -> sclera, limbal ring, fibrous iris, pupil.
+const EYE_U = { uIrisR: { value: 0.34 }, uPupilR: { value: 0.12 }, uOff: { value: new THREE.Vector2(0, -0.1) }, uIris: { value: new THREE.Color(0x24120a) }, uIris2: { value: new THREE.Color(0x6b4423) } };
 function scanEyeMaterial(src, geo) {
-  geo.computeBoundingSphere(); const ec = geo.boundingSphere.center.clone();
-  const m = new THREE.MeshPhysicalMaterial({ map: src.map, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04 });
+  geo.computeBoundingBox(); const bb = geo.boundingBox;
+  const half = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y) / 2, cx = (bb.max.x + bb.min.x) / 2, cy = (bb.max.y + bb.min.y) / 2;
+  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.6 });
   m.onBeforeCompile = (s) => {
-    s.vertexShader = 'varying vec3 vEP;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvEP = position - vec3(' + ec.x.toFixed(4) + ',' + ec.y.toFixed(4) + ',' + ec.z.toFixed(4) + ');');
-    s.fragmentShader = 'varying vec3 vEP;\n' + s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      { float c = normalize(vEP).z; vec3 t0 = diffuseColor.rgb; float l0 = dot(t0, vec3(0.333)); float iris = max(1.0 - smoothstep(0.5, 0.68, l0), smoothstep(0.02, 0.08, t0.b - t0.r)); c = 0.0;
-        float pupil = smoothstep(0.975, 0.985, c);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.09, 0.045, 0.02) * (0.7 + 0.6 * dot(diffuseColor.rgb, vec3(0.333))), iris);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.01), pupil); }`);
+    Object.assign(s.uniforms, EYE_U);
+    s.vertexShader = 'varying vec3 vEP;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvEP = position;');
+    s.fragmentShader = 'varying vec3 vEP; uniform float uIrisR, uPupilR; uniform vec2 uOff; uniform vec3 uIris, uIris2;\n' + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      {
+        vec2 p = (vEP.xy - vec2(${cx.toFixed(4)}, ${cy.toFixed(4)})) / ${half.toFixed(4)} - uOff;
+        float r = length(p), a = atan(p.y, p.x);
+        // sclera: warm off-white, pinker + darker toward the corners, shadowed under the upper lid
+        vec3 scl = mix(vec3(0.7, 0.66, 0.62), vec3(0.5, 0.38, 0.35), smoothstep(0.35, 1.0, r));
+        scl *= mix(1.0, 0.45, smoothstep(-0.05, 0.55, p.y));
+        // iris: radial fibres, a darker collarette and limbal ring, lighter flecks near the pupil
+        float fib = 0.5 + 0.5 * sin(a * 60.0 + sin(a * 7.0) * 2.0) * 0.6 + 0.4 * sin(a * 23.0 + r * 30.0) * 0.5;
+        float ri = r / uIrisR;
+        vec3 iris = mix(uIris2, uIris, smoothstep(0.25, 0.9, ri)) * (0.75 + 0.35 * fib);
+        iris *= mix(1.0, 0.35, smoothstep(0.78, 1.0, ri));         // limbal ring
+        iris *= mix(1.0, 0.6, smoothstep(0.05, 0.8, p.y));         // lid shadow
+        float inI = 1.0 - smoothstep(uIrisR - 0.02, uIrisR + 0.02, r);
+        float inP = 1.0 - smoothstep(uPupilR - 0.015, uPupilR + 0.015, r);
+        vec3 col = mix(scl, iris, inI);
+        col = mix(col, vec3(0.012, 0.01, 0.01), inP);
+        diffuseColor.rgb = col;
+      }`);
   };
+  m.customProgramCacheKey = () => 'scanEye2';
   return m;
 }
 function eyeMaterial(src) {
@@ -410,7 +443,33 @@ function eyeMaterial(src) {
   return m;
 }
 
+// Load order (keeps first paint fast, esp. on phones): the male scan is the only thing on the critical path;
+// shaders are compiled before reveal (no first-frame hitch), then her rig is built in the background.
+const progress = (f, label) => dispatchEvent(new CustomEvent('blem:progress', { detail: { f, label } }));
 async function loadHead() {
+  hairU.uAtlas.value = buildAtlas();
+  hairU.uTat.value = buildTattoo('BlemInk');
+  progress(0.02, 'LOADING THE ARTIST');
+  try { maleRig = await buildScanRig('models/m004/', (f) => progress(0.05 + f * 0.8, 'LOADING THE ARTIST')); }
+  catch (e) { console.error('male scan failed, using fallback head', e); await loadFacecap(); }
+  rig = null; await applyLook();
+  progress(0.9, 'WARMING UP THE INK');
+  try { await renderer.compileAsync(scene, camera); } catch {}
+  progress(1, 'READY');
+  // her rig builds once he is on screen; idle time so it never competes with first interaction
+  const later = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
+  later(() => { femalePromise ||= buildFemaleRig().then(async (r) => { r && setTimeout(() => warmRig(r), 0); return r; }).catch((e) => { console.error('female head failed', e); }); });
+}
+// compile her shaders off-screen (her root is hidden, so toggle it for the compile only)
+async function warmRig(r) {
+  if (rig === r) return;
+  const vis = [r.root.visible, r.parts.body?.visible];
+  r.root.visible = true; if (r.parts.body) r.parts.body.visible = true;
+  try { await renderer.compileAsync(scene, camera); } catch {}
+  if (rig !== r) { r.root.visible = vis[0]; if (r.parts.body) r.parts.body.visible = vis[1]; }
+}
+
+async function loadFacecap() { // fallback head, only if the scan fails to load
   const ktx = new KTX2Loader().setTranscoderPath(LIBS + 'basis/').detectSupport(renderer);
   const gltf = await new GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(MeshoptDecoder).loadAsync(HEAD_URL);
   const model = gltf.scene;
@@ -439,8 +498,6 @@ async function loadHead() {
   cranC = new THREE.Vector3(0, 0.12 + 0.05, (box.min.z + box.max.z) / 2 - 0.05);
   radii = new THREE.Vector3((box.max.x - box.min.x) / 2, 1.05, (box.max.z - box.min.z) / 2);
   headBox = box;
-  hairU.uAtlas.value = buildAtlas();
-  hairU.uTat.value = buildTattoo('BlemInk');
   window.__head = { box, model, face, M: face.morphTargetDictionary, ZONES, hairU, get cur() { return cur; } };
 
   const orig = face.material;
@@ -467,17 +524,13 @@ async function loadHead() {
 
   maleRig = { root: model, face, M, eyeL, eyeR, eyeRest: { ...eyeRest }, toHeadM, cranC, radii, headBox, sideNeg: 'L', eyeMeshes: [...eyeTargets], real: false };
   rig = maleRig;
-  // he is a Rocketbox scan too (Male_Adult_04): real neck/shoulders/jacket; the facecap head above stays as the fallback
-  try { const man = await buildScanRig('models/m004/'); model.visible = false; maleRig = man; } catch (e) { console.error('male scan failed', e); }
-  await applyLook();
-  femalePromise = buildFemaleRig().catch((e) => { console.error('female head failed', e); });
 }
 
 // ---------------------------------------------------------------- the female head: a separate scanned model (see femhead.js)
 let maleRig = null, femRig = null, rig = null, femalePromise = null;
 async function buildFemaleRig() { femRig = await buildScanRig('models/f004/'); return femRig; }
-async function buildScanRig(base) {
-  const F = await loadFemaleHead(base);
+async function buildScanRig(base, onProgress) {
+  const F = await loadFemaleHead(base, onProgress);
   F.root.visible = false; head.add(F.root);
   const f = F.face, g = f.geometry, pos = g.attributes.position, n = pos.count;
   f.material = skinMaterial(F.headMap, 0xffffff);
@@ -1352,7 +1405,7 @@ function stickOn(hit, name) {
   for (const z of [...zits]) if (z.p.distanceTo(c) < size * 0.45 + 0.02 / faceScale()) { removeZit(z); covered++; }
   return covered;
 }
-window.__dbg = { hold: null, stickers, hairU, camera, scene, head, bust, get face() { return face; }, get braidG() { return braidG; } };
+window.__dbg = { EYE_U, hold: null, stickers, hairU, camera, scene, head, bust, get face() { return face; }, get braidG() { return braidG; } };
 function syncStickers() {
   hairU.uStickN.value = stickers.length;
   stickers.forEach((st, i) => {
@@ -1509,6 +1562,7 @@ function celebrate() {
     stickers.forEach((st, i) => setTimeout(() => { st.peel = 0; if (i % 2 === 0) sfxPop(); }, i * 110));
     setTimeout(() => {
       celebrating = false; updateBars(); hint.style.opacity = 1;
+      window.BlemReward?.win(); // coupon after the 3rd completed game (index.html)
       if (zitMode) { spawnZits(); zitHud.innerHTML = 'ZITS LEFT: <b id="zitN">' + zits.length + '</b>'; }
     }, stickers.length * 110 + 600);
   }, 2600);

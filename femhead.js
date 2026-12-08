@@ -5,6 +5,23 @@
 // names (eyeBlink_L, mouthSmile_R, ...) so the rest of the app drives it unchanged.
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { gunzipSync } from 'three/addons/libs/fflate.module.js';
+
+// fetch with byte progress (onBytes(loaded, total)); the meshes ship pre-gzipped (.fbz, ~half size) since not every
+// host (GitHub Pages / Shopify's CDN) compresses .fbx. If a server already decoded it, the gzip magic is gone: use as-is.
+async function fetchBytes(url, onBytes) {
+  const res = await fetch(url); if (!res.ok) throw new Error(url + ' ' + res.status);
+  const total = +res.headers.get('content-length') || 0;
+  if (!res.body || !onBytes) return new Uint8Array(await res.arrayBuffer());
+  const rd = res.body.getReader(), chunks = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); n += value.length; onBytes(n, total); }
+  const out = new Uint8Array(n); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out;
+}
+async function loadFBX(base, onBytes) {
+  let b; try { b = await fetchBytes(base + 'head.fbz', onBytes); } catch { b = await fetchBytes(base + 'head.fbx', onBytes); }
+  if (b[0] === 0x1f && b[1] === 0x8b) b = gunzipSync(b);
+  return new FBXLoader().parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), base);
+}
 
 const DEFAULT_BASE = 'models/f004/'; // Microsoft Rocketbox Female_Adult_04 (male: models/m004/ = Male_Adult_04)
 const OWN_HAIR = true; // her sculpted updo is kept (the old f022 afro was hidden and replaced in main.js)
@@ -18,15 +35,22 @@ function arkitName(n) {
 }
 
 async function texSampler(url) { // small CPU copy of the colour map, for classifying triangles / measuring skin
-  const img = new Image(); img.src = url; await img.decode();
+  const img = new Image(); img.crossOrigin = 'anonymous'; img.src = url; await img.decode(); // (same CORS mode as TextureLoader + the preload: one download)
   const W = 256, c = document.createElement('canvas'); c.width = c.height = W;
   const g = c.getContext('2d'); g.drawImage(img, 0, 0, W, W);
   const d = g.getImageData(0, 0, W, W).data;
   return (u, v) => { const x = Math.min(W - 1, Math.max(0, Math.floor(u * W))), y = Math.min(W - 1, Math.max(0, Math.floor((1 - v) * W))), i = (y * W + x) * 4; return [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]; };
 }
 
-export async function loadFemaleHead(BASE = DEFAULT_BASE) {
-  const [fbx, texAt] = await Promise.all([new FBXLoader().loadAsync(BASE + 'head.fbx'), texSampler(BASE + 'head_color.jpg')]);
+export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {}) {
+  // everything downloads in parallel; textures are awaited so the head never pops in untextured
+  const tl = new THREE.TextureLoader();
+  const tex = (f, srgb = true) => tl.loadAsync(BASE + f).then((t) => { t.flipY = true; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; done(); return t; });
+  let nDone = 0, fbxF = 0; const report = () => onProgress(Math.min(1, fbxF * 0.6 + nDone * 0.08));
+  const done = () => { nDone++; report(); };
+  const texP = Promise.all([tex('head_color.webp'), tex('head_normal.webp', false), tex('opacity.webp'), tex('body_color.webp')]);
+  const [fbx, texAt, [headMap, normalMap, opaMap, bodyMap]] = await Promise.all([
+    loadFBX(BASE, (n, t) => { fbxF = t ? n / t : 0.5; report(); }), texSampler(BASE + 'head_color.webp'), texP]);
   fbx.updateMatrixWorld(true);
   let src; fbx.traverse((o) => { if (o.isSkinnedMesh) src = o; });
   const g = src.geometry, P = g.attributes.position, N = g.attributes.normal, UV = g.attributes.uv;
@@ -143,9 +167,6 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE) {
   }
   const morphDict = Object.fromEntries(morphs.map(([n], i) => [n, i]));
 
-  const tl = new THREE.TextureLoader();
-  const tex = (f, srgb = true) => { const t = tl.load(BASE + f); t.flipY = true; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
-  const headMap = tex('head_color.jpg'), normalMap = tex('head_normal.jpg', false), opaMap = tex('opacity.png');
 
   const root = new THREE.Group(); root.name = 'femaleHead';
   const face = new THREE.Mesh(build(parts.skin, true), new THREE.MeshStandardMaterial({ map: headMap }));
@@ -162,7 +183,7 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE) {
   hair.visible = OWN_HAIR; face.add(hair);
 
   // her own neck/shoulders/top. Skin texels follow the chosen tone (main.js sets uTint); clothing keeps its colour
-  const bodyMat = new THREE.MeshStandardMaterial({ map: tex('body_color.jpg'), roughness: 0.75 });
+  const bodyMat = new THREE.MeshStandardMaterial({ map: bodyMap, roughness: 0.75 });
   bodyMat.userData.u = { uTint: { value: new THREE.Color(1, 1, 1) }, uSkinRef: { value: new THREE.Vector3() } };
   bodyMat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, bodyMat.userData.u);
