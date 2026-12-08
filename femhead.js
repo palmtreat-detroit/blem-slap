@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
-const BASE = 'models/f004/'; // Microsoft Rocketbox Female_Adult_04
+const DEFAULT_BASE = 'models/f004/'; // Microsoft Rocketbox Female_Adult_04 (male: models/m004/ = Male_Adult_04)
 const OWN_HAIR = true; // her sculpted updo is kept (the old f022 afro was hidden and replaced in main.js)
 const NECK_CUT = 141.6;
 const BODY_CUT = 112; // source cm: her own shoulders/chest/top down to below the frame // source cm: keep everything above the collarbones
@@ -25,7 +25,7 @@ async function texSampler(url) { // small CPU copy of the colour map, for classi
   return (u, v) => { const x = Math.min(W - 1, Math.max(0, Math.floor(u * W))), y = Math.min(W - 1, Math.max(0, Math.floor((1 - v) * W))), i = (y * W + x) * 4; return [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]; };
 }
 
-export async function loadFemaleHead() {
+export async function loadFemaleHead(BASE = DEFAULT_BASE) {
   const [fbx, texAt] = await Promise.all([new FBXLoader().loadAsync(BASE + 'head.fbx'), texSampler(BASE + 'head_color.jpg')]);
   fbx.updateMatrixWorld(true);
   let src; fbx.traverse((o) => { if (o.isSkinnedMesh) src = o; });
