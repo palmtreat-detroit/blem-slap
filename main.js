@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=40';
+import { loadFemaleHead } from './femhead.js?v=41';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -478,6 +478,7 @@ async function buildFemaleRig() {
     toHeadM: new THREE.Matrix4(), cranC: cC, radii: rad, headBox: box, sideNeg: F.sideNeg, eyeMeshes: F.eyeMeshes, real: true,
     hp: pos.array, skinAvg: F.skinAvg, lipAt: [lc.x + ls.x * 0.17, lb.min.y + ls.y * 0.3, lb.max.z], lip: new THREE.Vector4(lc.x, lc.y, ls.x * 0.5, ls.y * 0.5), parts: F };
   femRig.hairG = buildFemaleHair(pos.array); if (!F.ownHair) f.add(femRig.hairG.group);
+  if (F.body) { F.body.visible = false; bust.add(F.body); } // her real torso: bust space == head space at rest
   return femRig;
 }
 
@@ -641,6 +642,7 @@ async function applyLook() {
     return applyLook();
   }
   setRig(cur.sex === 'f' && femRig ? femRig : maleRig);
+  if (femRig?.parts.body) femRig.parts.body.visible = rig === femRig;
   if (rig.real) return applyRealLook(T, S);
   hairU.uReal.value = 0; hairU.uOwnHair.value = 0; hairU.uLipBox.value.set(0, -0.43, 0.215, 0.085);
   const g = face.geometry;
@@ -693,7 +695,11 @@ function applyRealLook(T, S) {
   hairU.uLipCol.value.set({ deep: 0x6e2c2c, tan: 0x9a4446, light: 0xb65a64 }[cur.tone]);
   hairU.uBlush.value = 0; // her scan already has natural colour; painted blush read as a dark band across the lower face
   hairU.uTat2.value?.dispose(); hairU.uTat2.value = buildFaceMarks('f', true);
-  buildBody(S);
+  if (R.parts.body) { // her own torso replaces the generic shirt + chain
+    R.parts.body.visible = true;
+    const u = R.parts.body.material.userData.u; u.uTint.value.copy(R.face.material.color); u.uSkinRef.value.set(...avg.map((c) => Math.pow(c, 2.2)));
+  }
+  buildBody(S, !!R.parts.body);
   buildAccessories({ ...S, ownHoops: true, lipAt: R.lipAt }, T, R.hp);
   buildBraids(T, R.hp, true);
   const hint = document.getElementById('hint'); if (hint) hint.textContent = 'DRAG A PATCH ONTO HER FACE';
@@ -977,9 +983,10 @@ function buildTattoo(text) {
 }
 
 let bodyG = null;
-function buildBody(S = SEXES.m) {
+function buildBody(S = SEXES.m, none = false) {
   if (bodyG) { bust.remove(bodyG); bodyG.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
   bodyG = new THREE.Group(); bust.add(bodyG);
+  if (none) return;
   const shirtM = new THREE.MeshStandardMaterial({ color: SHIRT, roughness: 0.85 });
   const torso = new THREE.Mesh(torsoGeometry(S.W, S.drop), shirtM); bodyG.add(torso); ink(torso, 0.015);
   // ribbed crew-neck collar hugging the neck, dipping slightly at the front

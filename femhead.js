@@ -8,7 +8,8 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
 const BASE = 'models/f004/'; // Microsoft Rocketbox Female_Adult_04
 const OWN_HAIR = true; // her sculpted updo is kept (the old f022 afro was hidden and replaced in main.js)
-const NECK_CUT = 141.6; // source cm: keep everything above the collarbones
+const NECK_CUT = 141.6;
+const BODY_CUT = 112; // source cm: her own shoulders/chest/top down to below the frame // source cm: keep everything above the collarbones
 
 function arkitName(n) {
   const m = n.match(/AK_\d+_(\w+)$/); if (!m) return null;
@@ -30,6 +31,16 @@ export async function loadFemaleHead() {
   let src; fbx.traverse((o) => { if (o.isSkinnedMesh) src = o; });
   const g = src.geometry, P = g.attributes.position, N = g.attributes.normal, UV = g.attributes.uv;
   const SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, bones = src.skeleton.bones;
+  // lower her arms from the A-pose to her sides, so the bust shows real shoulders instead of arms sticking out
+  for (const side of ['L', 'R']) {
+    const up = src.skeleton.bones.find((b) => new RegExp(side + '_UpperArm$', 'i').test(b.name));
+    const fore = src.skeleton.bones.find((b) => new RegExp(side + '_Forearm$', 'i').test(b.name));
+    if (!up || !fore) continue;
+    const a = up.getWorldPosition(new THREE.Vector3()), dir = fore.getWorldPosition(new THREE.Vector3()).sub(a).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(dir, new THREE.Vector3(Math.sign(dir.x) * 0.2, -1, 0.04).normalize());
+    const wq = up.getWorldQuaternion(new THREE.Quaternion()), pq = up.parent.getWorldQuaternion(new THREE.Quaternion());
+    up.quaternion.copy(pq.invert().multiply(q.multiply(wq))); up.updateMatrixWorld(true);
+  }
   src.skeleton.update();
 
   // per-vertex linear transform (skin at the current = bind pose, then world)
@@ -62,15 +73,17 @@ export async function loadFemaleHead() {
 
   // sort triangles (geometry is non-indexed) into parts
   const mats = Array.isArray(src.material) ? src.material : [src.material];
-  const parts = { skin: [], eyeL: [], eyeR: [], mouth: [], lash: [], hair: [], vol: [] };
+  const parts = { skin: [], eyeL: [], eyeR: [], mouth: [], lash: [], hair: [], vol: [], body: [] };
   const hv = new THREE.Vector3();
   const eyeR0 = cL.distanceTo(cR) * 0.55;
   for (const gr of g.groups) {
     const mname = mats[gr.materialIndex].name;
-    const isHead = /head/.test(mname), isOpa = /opacity/.test(mname);
-    if (!isHead && !isOpa) continue;
+    const isHead = /head/.test(mname), isOpa = /opacity/.test(mname), isBody = /body/.test(mname);
+    if (!isHead && !isOpa && !isBody) continue;
+    const cut = isOpa ? NECK_CUT : BODY_CUT;
     for (let t = gr.start; t < gr.start + gr.count; t += 3) {
-      if (WP[t * 3 + 1] < NECK_CUT || WP[(t + 1) * 3 + 1] < NECK_CUT || WP[(t + 2) * 3 + 1] < NECK_CUT) continue;
+      if (WP[t * 3 + 1] < cut || WP[(t + 1) * 3 + 1] < cut || WP[(t + 2) * 3 + 1] < cut) continue;
+      if (isBody) { parts.body.push(t); continue; }
       const d = dom(t), cy = (WP[t * 3 + 1] + WP[(t + 1) * 3 + 1] + WP[(t + 2) * 3 + 1]) / 3, cz = (WP[t * 3 + 2] + WP[(t + 1) * 3 + 2] + WP[(t + 2) * 3 + 2]) / 3;
       const cx = (WP[t * 3] + WP[(t + 1) * 3] + WP[(t + 2) * 3]) / 3;
       if (isOpa) {
@@ -148,6 +161,18 @@ export async function loadFemaleHead() {
   const hair = new THREE.Mesh(build(parts.hair, false), new THREE.MeshStandardMaterial({ map: opaMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 }));
   hair.visible = OWN_HAIR; face.add(hair);
 
+  // her own neck/shoulders/top. Skin texels follow the chosen tone (main.js sets uTint); clothing keeps its colour
+  const bodyMat = new THREE.MeshStandardMaterial({ map: tex('body_color.jpg'), roughness: 0.75 });
+  bodyMat.userData.u = { uTint: { value: new THREE.Color(1, 1, 1) }, uSkinRef: { value: new THREE.Vector3() } };
+  bodyMat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, bodyMat.userData.u);
+    sh.fragmentShader = 'uniform vec3 uTint; uniform vec3 uSkinRef;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      { vec3 sc = sampledDiffuseColor.rgb; vec3 a = sc / max(dot(sc, vec3(0.333)), 0.002), b = uSkinRef / max(dot(uSkinRef, vec3(0.333)), 0.002);
+        float skin = 1.0 - smoothstep(0.12, 0.3, distance(a, b));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uTint, skin); }`);
+  };
+  const body = new THREE.Mesh(build(parts.body, false), bodyMat); body.raycast = () => {};
+
   const mouth = new THREE.Mesh(build(parts.mouth, false), new THREE.MeshStandardMaterial({ map: headMap, roughness: 0.4 }));
   face.add(mouth);
   // the scan's afro volume (it doubles as her cranium): kept for measuring, never shown; main.js builds a sleek cap + bun
@@ -181,6 +206,6 @@ export async function loadFemaleHead() {
   const eL = mkEye(parts.eyeL, cL), eR = mkEye(parts.eyeR, cR);
   eL.mesh.userData.side = 1; eR.mesh.userData.side = -1;
 
-  return { ownHair: OWN_HAIR, root, face, lashes, hair, mouth, vol, skinAvg, lipBox, eyeL: eL.grp, eyeR: eR.grp, eyeMeshes: [eL.mesh, eR.mesh], sideNeg: 'R', normalMap, headMap,
+  return { ownHair: OWN_HAIR, body: parts.body.length ? body : null, root, face, lashes, hair, mouth, vol, skinAvg, lipBox, eyeL: eL.grp, eyeR: eR.grp, eyeMeshes: [eL.mesh, eR.mesh], sideNeg: 'R', normalMap, headMap,
     counts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.length / 3])), morphCount: morphs.length };
 }
