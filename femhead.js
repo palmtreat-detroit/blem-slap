@@ -89,6 +89,8 @@ export async function loadFemaleHead() {
         const faceOval = hv.z > 0.2 && Math.abs(hv.x) < 0.48 && hv.y < 0.5;
         const ear = Math.abs(Math.abs(hv.x) - 0.66) < 0.14 && hv.y > -0.35 && hv.y < 0.25 && hv.z > -0.35 && hv.z < 0.25;
         // near the ears only the really dark texels are hair (they form flaps that stick out once the volume is gone)
+        // a stray skin-textured triangle floats behind the skull (it spiked the hair cap out): drop it
+        if (hv.z < -0.45 && hv.y > -0.3) continue;
         if (lum < 0.3 && !faceOval && (!ear || lum < 0.2)) parts.vol.push(t); else parts.skin.push(t);
       }
     }
