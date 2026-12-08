@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=51';
+import { loadFemaleHead } from './femhead.js?v=52';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -293,7 +293,7 @@ function skinMaterial(map, color = SKIN_TINT) {
             ownHM = ownM;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.04, 0.018) * (0.6 + dot(sc, vec3(0.5))), uOwnHair * uStyle * faceOv * smoothstep(0.11, 0.06, length(vec2(abs(vHead.x) - 0.23, vHead.y - 0.12))) * smoothstep(0.09, 0.04, max(sc.r, max(sc.g, sc.b)) - min(sc.r, min(sc.g, sc.b)) + max(sc.r - sc.b, 0.0)) * smoothstep(0.78, 0.62, dot(sc, vec3(0.333)))); // dark irises (grey/blue, low-sat texels by the eyes)
           }
-          lips *= mix(1.0, smoothstep(2.4, 4.2, sampledDiffuseColor.r / max(sampledDiffuseColor.g, 0.002)), uReal);
+          lips *= mix(1.0, smoothstep(mix(1.35, 2.4, uStyle), mix(1.75, 4.2, uStyle), sampledDiffuseColor.r / max(sampledDiffuseColor.g, 0.002)), uReal);
           #endif
           float n = hsh(floor(vHead * 260.0));
           vec3 scalp = uHair * (0.75 + 0.5 * n);
@@ -341,7 +341,7 @@ function skinMaterial(map, color = SKIN_TINT) {
           vec3 pn2 = vec3(vnoise(pp * 0.25 + 3.1), vnoise(pp * 0.25 + 9.4), vnoise(pp * 0.25 + 27.2)) - 0.5;
           normal = normalize(normal + (pn * 0.13 + pn2 * 0.08) * (1.0 - stickAmt) * (1.0 - 0.55 * uBlush));
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor = mix(roughnessFactor, 0.16, lipAmt * uLipAmt); roughnessFactor = mix(roughnessFactor, 0.55, hairAmt * uStyle); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0)); { vec2 cq = vec2((abs(vHead.x) - 0.36) / 0.16, (vHead.y + 0.02) / 0.1); float glow = exp(-dot(cq, cq)) * smoothstep(0.4, 0.6, vHead.z); roughnessFactor = mix(roughnessFactor, mix(0.62, 0.3, glow), uBlush * (1.0 - lipAmt) * (1.0 - hairAmt)); roughnessFactor = mix(roughnessFactor, max(roughnessFactor, mix(0.72, 0.45, glow)), uReal * (1.0 - lipAmt)); }')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6 * mix(1.0, uStyle, uReal))); roughnessFactor = mix(roughnessFactor, mix(0.55, 0.16, uStyle), lipAmt * uLipAmt); roughnessFactor = mix(roughnessFactor, 0.55, hairAmt * uStyle); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0)); { vec2 cq = vec2((abs(vHead.x) - 0.36) / 0.16, (vHead.y + 0.02) / 0.1); float glow = exp(-dot(cq, cq)) * smoothstep(0.4, 0.6, vHead.z); roughnessFactor = mix(roughnessFactor, mix(0.62, 0.3, glow), uBlush * (1.0 - lipAmt) * (1.0 - hairAmt)); roughnessFactor = mix(roughnessFactor, max(roughnessFactor, mix(0.72, 0.45, glow)), uReal * (1.0 - lipAmt)); }')
       // scanned head: the coloured rim lights sit behind her; let them only graze the silhouette, not the front of the nose/chin
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
         'getDirectionalLightInfo( directionalLight, directLight );\n{ float back = smoothstep(0.05, -0.35, directLight.direction.z); float edge = (1.0 - smoothstep(0.2, 0.55, normalize(vDir).z)) * smoothstep(0.3, 0.7, 1.0 - dot(geometryNormal, geometryViewDir)); directLight.color *= mix(1.0, mix(0.08, 1.0, edge), back * uReal); directLight.color *= mix(1.0, 0.25, back * ownHM); }'))
@@ -826,14 +826,15 @@ function applyRealLook(T, S) {
   const hk = new THREE.Color().lerpColors(new THREE.Color(1, 1, 1), R.face.material.color, 0.45);
   for (const m of [R.parts.vol, R.parts.hair]) m?.material.color.setScalar(0.9); // her curls keep their own colour whatever the skin tone
   R.parts.mouth?.material.color.copy(hk);
-  hairU.uYouth.value = R.youth * { deep: 0.3, tan: 0.42, light: 0.55 }[cur.tone]; // lighter remaps stretch his texture's creases more hairU.uReal.value = 1; hairU.uLipBox.value.copy(R.lip); hairU.uOwnHair.value = R.parts.ownHair ? 1 : 0;
+  hairU.uYouth.value = R.youth * { deep: 0.3, tan: 0.42, light: 0.55 }[cur.tone]; // lighter remaps stretch his texture's creases more
+  hairU.uReal.value = 1; hairU.uLipBox.value.copy(R.lip); hairU.uOwnHair.value = R.parts.ownHair ? 1 : 0;
   hairU.uLidCol.value.set(...avg.map((c) => Math.pow(c, 2.2) * 0.8)); // lids: a touch darker than her cheeks
   const isF = cur.sex === 'f';
-  hairU.uStyle.value = S.style; hairU.uStub.value = 0; hairU.uBrowK.value = 0; hairU.uLipAmt.value = isF ? 0.55 : 0;
+  hairU.uStyle.value = S.style; hairU.uStub.value = 0; hairU.uBrowK.value = 0; hairU.uLipAmt.value = isF ? 0.55 : { deep: 0.15, tan: 0.35, light: 0.6 }[cur.tone]; // his: a touch of natural colour, so pale tones don't wash his lips out
   hairU.uHair.value.set(cur.tone === 'light' ? 0x24160c : 0x120c08); // painted edges match the cap
   if (R.hairG) for (const m of R.hairG.mats) { m.color.copy(hairU.uHair.value).multiplyScalar(1.15); m.userData.u.uSkin.value.copy(tgt).multiplyScalar(0.85); }
   R.parts.lashes?.material.color.set(0x040302); R.parts.hair?.material.color.set(isF ? 0x5c412e : 0x1a120c); // her bun cards: same mid-brown as her painted hair // dark lashes on every tone (the texture's own read pale on light skin)
-  hairU.uLipCol.value.set({ deep: 0x6e2c2c, tan: 0x9a4446, light: 0xb65a64 }[cur.tone]);
+  hairU.uLipCol.value.set(isF ? { deep: 0x6e2c2c, tan: 0x9a4446, light: 0xb65a64 }[cur.tone] : { deep: 0x3a1818, tan: 0x4e2022, light: 0x5e2628 }[cur.tone]);
   hairU.uBlush.value = 0; // her scan already has natural colour; painted blush read as a dark band across the lower face
   hairU.uTat2.value?.dispose(); hairU.uTat2.value = buildFaceMarks(cur.sex, true);
   if (R.parts.body) { // her own torso replaces the generic shirt + chain
@@ -850,13 +851,17 @@ function applyRealLook(T, S) {
 function faceMarksF(c, g, px, py, k, real = false) {
   // winged liner on both eyes (outer corners at x ≈ ±0.37), tiny heart under the viewer's-right eye
   g.lineCap = 'round'; g.lineWidth = 6;
-  if (real) for (const sd of [-1, 1]) { // scanned head has real lashes: a tapered liner along the upper lash line + a soft wing
-    g.beginPath(); g.moveTo(px(sd * 0.15), py(0.141));
-    g.quadraticCurveTo(px(sd * 0.25), py(0.165), px(sd * 0.345), py(0.131)); // lower edge, on the lash roots
-    g.lineTo(px(sd * 0.415), py(0.163)); // wing tip
-    g.quadraticCurveTo(px(sd * 0.36), py(0.152), px(sd * 0.33), py(0.147));
-    g.quadraticCurveTo(px(sd * 0.25), py(0.177), px(sd * 0.15), py(0.145)); // upper edge: thicker toward the outer corner
-    g.closePath(); g.fill();
+  if (real) for (const sd of [-1, 1]) { // scanned head has real lashes: a liner that tapers in from nothing at the inner corner + a soft swept wing
+    const q = (t, a0, a1, a2) => (1 - t) * (1 - t) * a0 + 2 * t * (1 - t) * a1 + t * t * a2, N = 24, up = [];
+    g.save(); g.filter = 'blur(1.2px)'; g.beginPath();
+    for (let i = 0; i <= N; i++) { // lower edge on the lash roots; the top edge rises smoothly toward the outer corner
+      const t = i / N, x = q(t, 0.15, 0.25, 0.345), y = q(t, 0.141, 0.165, 0.131), w = 0.0015 + 0.0155 * Math.pow(t, 1.6);
+      i ? g.lineTo(px(sd * x), py(y)) : g.moveTo(px(sd * x), py(y)); up.push([x, y + w]);
+    }
+    g.quadraticCurveTo(px(sd * 0.38), py(0.137), px(sd * 0.412), py(0.16)); // wing: lower edge sweeps up and out
+    g.quadraticCurveTo(px(sd * 0.375), py(0.151), px(sd * up[N][0]), py(up[N][1])); // back along a gentle concave top
+    for (let i = N; i >= 0; i--) g.lineTo(px(sd * up[i][0]), py(up[i][1]));
+    g.closePath(); g.fill(); g.restore();
   }
   for (const sd of real ? [] : [-1, 1]) {
     g.beginPath(); g.moveTo(px(sd * 0.16), py(0.168));

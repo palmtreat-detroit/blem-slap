@@ -14,7 +14,7 @@ The models are binary files (`.fbz` = gzipped FBX, plus `.webp` textures). The g
 | `models/f004/` | `head.fbz`, `head_color.webp`, `head_normal.webp`, `opacity.webp`, `body_color.webp` | ~3.2 MB |
 | `brand/`, `patches/` | logos and patch PNGs | ~3.4 MB |
 
-(The `.fbx`/`.jpg`/`.png` originals in `models/f004/` and the old `models/m004/` aren't loaded. Leave them out when you upload.)
+The repo holds only these files, so you can upload the whole folder as it is (the root `*-backup.js` files are git-ignored and never pushed).
 
 **Option A (recommended): an external static host, embedded in an iframe.**
 Examples: GitHub Pages (already set up: `palmtreat-detroit/blem-slap`, `gh-pages`), Netlify or Cloudflare Pages.

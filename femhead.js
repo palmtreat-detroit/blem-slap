@@ -18,14 +18,14 @@ async function fetchBytes(url, onBytes) {
   const out = new Uint8Array(n); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out;
 }
 async function loadFBX(base, onBytes) {
-  let b; try { b = await fetchBytes(base + 'head.fbz', onBytes); } catch { b = await fetchBytes(base + 'head.fbx', onBytes); }
+  let b; try { b = await fetchBytes(base + 'head.fbz', onBytes); } catch { b = await fetchBytes(base + 'head.fbx', onBytes); } // .fbx: only if a host can't serve the .fbz (not shipped)
   if (b[0] === 0x1f && b[1] === 0x8b) b = gunzipSync(b);
   return new FBXLoader().parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), base);
 }
 
 const TEXV = '?t=2'; // bump when a texture file is edited (browsers cache them hard); keep index.html preloads in sync
-const DEFAULT_BASE = 'models/f004/'; // Microsoft Rocketbox Female_Adult_04 (male: models/m004/ = Male_Adult_04)
-const OWN_HAIR_DEFAULT = true; // her sculpted updo is kept (the old f022 afro was hidden and replaced in main.js)
+const DEFAULT_BASE = 'models/f004/'; // Microsoft Rocketbox Female_Adult_04 (male: models/m012/ = Male_Adult_12)
+const OWN_HAIR_DEFAULT = true; // her sculpted updo is kept
 const NECK_CUT = 141.6;
 const BODY_CUT = 112; // source cm: her own shoulders/chest/top down to below the frame // source cm: keep everything above the collarbones
 
