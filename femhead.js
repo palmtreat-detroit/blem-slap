@@ -23,8 +23,9 @@ async function loadFBX(base, onBytes) {
   return new FBXLoader().parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), base);
 }
 
+const TEXV = '?t=2'; // bump when a texture file is edited (browsers cache them hard); keep index.html preloads in sync
 const DEFAULT_BASE = 'models/f004/'; // Microsoft Rocketbox Female_Adult_04 (male: models/m004/ = Male_Adult_04)
-const OWN_HAIR = true; // her sculpted updo is kept (the old f022 afro was hidden and replaced in main.js)
+const OWN_HAIR_DEFAULT = true; // her sculpted updo is kept (the old f022 afro was hidden and replaced in main.js)
 const NECK_CUT = 141.6;
 const BODY_CUT = 112; // source cm: her own shoulders/chest/top down to below the frame // source cm: keep everything above the collarbones
 
@@ -42,15 +43,16 @@ async function texSampler(url) { // small CPU copy of the colour map, for classi
   return (u, v) => { const x = Math.min(W - 1, Math.max(0, Math.floor(u * W))), y = Math.min(W - 1, Math.max(0, Math.floor((1 - v) * W))), i = (y * W + x) * 4; return [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]; };
 }
 
-export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {}) {
+export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {}, opt = {}) {
+  const OWN_HAIR = opt.ownHair ?? OWN_HAIR_DEFAULT; // false: the sculpted hair volume + hair cards are split off and hidden (main.js builds a cap)
   // everything downloads in parallel; textures are awaited so the head never pops in untextured
   const tl = new THREE.TextureLoader();
-  const tex = (f, srgb = true) => tl.loadAsync(BASE + f).then((t) => { t.flipY = true; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; done(); return t; });
+  const tex = (f, srgb = true) => tl.loadAsync(BASE + f + TEXV).then((t) => { t.flipY = true; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; done(); return t; });
   let nDone = 0, fbxF = 0; const report = () => onProgress(Math.min(1, fbxF * 0.6 + nDone * 0.08));
   const done = () => { nDone++; report(); };
-  const texP = Promise.all([tex('head_color.webp'), tex('head_normal.webp', false), tex('opacity.webp'), tex('body_color.webp')]);
+  const texP = Promise.all([tex('head_color.webp'), tex('head_normal.webp', false), opt.noOpacity ? null : tex('opacity.webp'), tex('body_color.webp')]); // some scans have no alpha cards (sculpted hair)
   const [fbx, texAt, [headMap, normalMap, opaMap, bodyMap]] = await Promise.all([
-    loadFBX(BASE, (n, t) => { fbxF = t ? n / t : 0.5; report(); }), texSampler(BASE + 'head_color.webp'), texP]);
+    loadFBX(BASE, (n, t) => { fbxF = t ? n / t : 0.5; report(); }), texSampler(BASE + 'head_color.webp' + TEXV), texP]);
   fbx.updateMatrixWorld(true);
   let src; fbx.traverse((o) => { if (o.isSkinnedMesh) src = o; });
   const g = src.geometry, P = g.attributes.position, N = g.attributes.normal, UV = g.attributes.uv;
@@ -132,6 +134,10 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {})
         // the nape's painted hairline lies on the neck surface: keep it as skin (dropping it left stair-step holes); main.js repaints it
         const nape = hv.y < -0.25 && Math.hypot(hv.x, hv.z + 0.05) < 0.47;
         // the source has no +x ear (the curls covered it): only a stray pink flap is left there, so drop it; the hair cap covers that side
+        // cap rig: everything fully above the new hairline goes (the cap is the scalp there); straddling triangles stay under its edge
+        if (!OWN_HAIR && opt.dropTri && !ear && opt.dropTri([0, 1, 2].map((j) => toH(new THREE.Vector3().fromArray(WP, (t + j) * 3))))) { parts.vol.push(t); continue; }
+        // buzz-cut rig: skin-textured bits of the hair volume stick out past the skull (flaps over the brow/ears): split them off too
+        if (!OWN_HAIR && opt.skull && hv.y > 0.2 && !faceOval && !ear && tmp.copy(hv).sub(opt.skull.C).divide(opt.skull.R).length() > 1.03) { parts.vol.push(t); continue; }
         if (!OWN_HAIR && lum < 0.3 && !faceOval && (!ear || lum < 0.2) && !nape) parts.vol.push(t); else parts.skin.push(t);
       }
     }
@@ -174,13 +180,14 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {})
   face.userData.normalMap = normalMap;
   root.add(face);
 
-  const lashes = new THREE.Mesh(build(parts.lash, true), new THREE.MeshStandardMaterial({ map: opaMap, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.8 }));
-  lashes.morphTargetInfluences = face.morphTargetInfluences; lashes.morphTargetDictionary = morphDict;
-  face.add(lashes);
+  // parts with no triangles (e.g. a scan without lash/hair cards) are not built: empty geometry trips computeBoundingBox (NaN)
+  const mk = (tris, f) => (tris.length ? f() : null);
+  const lashes = mk(parts.lash, () => new THREE.Mesh(build(parts.lash, true), new THREE.MeshStandardMaterial({ map: opaMap, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.8 })));
+  if (lashes) { lashes.morphTargetInfluences = face.morphTargetInfluences; lashes.morphTargetDictionary = morphDict; face.add(lashes); }
 
   // the source's stray hair cards read as stringy black ribbons in this lighting: kept for reference, never shown
-  const hair = new THREE.Mesh(build(parts.hair, false), new THREE.MeshStandardMaterial({ map: opaMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 }));
-  hair.visible = OWN_HAIR; face.add(hair);
+  const hair = mk(parts.hair, () => new THREE.Mesh(build(parts.hair, false), new THREE.MeshStandardMaterial({ map: opaMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 })));
+  if (hair) { hair.visible = OWN_HAIR; face.add(hair); }
 
   // her own neck/shoulders/top. Skin texels follow the chosen tone (main.js sets uTint); clothing keeps its colour
   const bodyMat = new THREE.MeshStandardMaterial({ map: bodyMap, roughness: 0.75 });
@@ -194,11 +201,11 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {})
   };
   const body = new THREE.Mesh(build(parts.body, false), bodyMat); body.raycast = () => {};
 
-  const mouth = new THREE.Mesh(build(parts.mouth, false), new THREE.MeshStandardMaterial({ map: headMap, roughness: 0.4 }));
-  face.add(mouth);
+  const mouth = mk(parts.mouth, () => new THREE.Mesh(build(parts.mouth, false), new THREE.MeshStandardMaterial({ map: headMap, roughness: 0.4 })));
+  if (mouth) face.add(mouth);
   // the scan's afro volume (it doubles as her cranium): kept for measuring, never shown; main.js builds a sleek cap + bun
-  const vol = new THREE.Mesh(build(parts.vol, false), new THREE.MeshStandardMaterial({ map: headMap }));
-  vol.visible = false; vol.raycast = () => {}; face.add(vol);
+  const vol = mk(parts.vol, () => new THREE.Mesh(build(parts.vol, false), new THREE.MeshStandardMaterial({ map: headMap })));
+  if (vol) { vol.visible = false; vol.raycast = () => {}; face.add(vol); }
 
   // average cheek colour (sRGB) of the texture, so skin tones can be remapped from it
   const fg = face.geometry, fp = fg.attributes.position, fu = fg.attributes.uv, acc = [0, 0, 0]; let na = 0;

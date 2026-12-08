@@ -7,9 +7,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <!-- start the critical downloads before main.js is even parsed -->
-<link rel="preload" href="models/m004/head.fbz" as="fetch" crossorigin="anonymous" />
-<link rel="preload" href="models/m004/head_color.webp" as="image" crossorigin="anonymous" />
-<link rel="preload" href="models/m004/opacity.webp" as="image" crossorigin="anonymous" />
+<link rel="preload" href="models/m012/head.fbz" as="fetch" crossorigin="anonymous" />
+<link rel="preload" href="models/m012/head_color.webp?t=2" as="image" crossorigin="anonymous" />
 
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=UnifrakturMaguntia&family=Grenze+Gotisch:wght@700&display=swap" rel="stylesheet" />
 <style>
@@ -267,7 +266,12 @@
 (() => {
   const C = Object.assign({ couponCode: 'SLAP15', couponText: '15% OFF', winsForCoupon: 3,
     shopUrl: 'https://blemink.com', redirect: '/collections/all', fine: 'One use per customer. Exclusions may apply.' }, window.BLEM_CONFIG || {});
+  // iframe embeds can't set window.BLEM_CONFIG: same keys as URL params (?couponCode=X&couponText=...&winsForCoupon=3)
+  const q = new URLSearchParams(location.search);
+  for (const k of Object.keys(C)) if (q.has(k)) C[k] = k === 'winsForCoupon' ? +q.get(k) : q.get(k);
   window.BLEM_CONFIG = C;
+  // analytics: events fire on this window; inside an iframe they are also posted to the parent page
+  const emit = (type, detail) => { dispatchEvent(new CustomEvent(type, { detail })); if (parent !== window) try { parent.postMessage({ type, ...detail }, '*'); } catch {} };
 
   // ---- loader: progress ring eases toward the real value and creeps on its own, so it never looks frozen
   const ring = document.getElementById('ring'), pct = document.getElementById('pct'), quip = document.getElementById('quip'), load = document.getElementById('load');
@@ -319,13 +323,13 @@
   window.BlemReward = {
     win() {
       const n = get() + 1; try { localStorage.setItem(KEY, n); } catch {}
-      dispatchEvent(new CustomEvent('blem:win', { detail: { wins: n } })); // analytics hook
-      if (n === C.winsForCoupon) { rw.classList.add('show'); dispatchEvent(new CustomEvent('blem:coupon', { detail: { code: C.couponCode } })); }
+      emit('blem:win', { wins: n }); // analytics hook
+      if (n === C.winsForCoupon) { rw.classList.add('show'); emit('blem:coupon', { code: C.couponCode }); }
     },
     show() { rw.classList.add('show'); }, reset() { try { localStorage.removeItem(KEY); } catch {} },
   };
 })();
 </script>
-<script type="module" src="./main.js?v=56"></script>
+<script type="module" src="./main.js?v=85"></script>
 </body>
 </html>

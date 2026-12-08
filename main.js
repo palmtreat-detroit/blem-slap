@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=46';
+import { loadFemaleHead } from './femhead.js?v=51';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -76,7 +76,7 @@ const hairU = {
   uStickM: { value: Array.from({ length: 24 }, () => new THREE.Matrix4()) },
   uStickI: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
   uZit: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uZitR: { value: 0.3 },
-  uOwnHair: { value: 0 }, uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLidCol: { value: new THREE.Vector3(0.5, 0.3, 0.22) }, uLipAmt: { value: 0 }, uFHL: { value: new THREE.Vector3(0.62, -0.04, 0.16) },
+  uOwnHair: { value: 0 }, uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLidCol: { value: new THREE.Vector3(0.5, 0.3, 0.22) }, uLipAmt: { value: 0 }, uFHL: { value: new THREE.Vector3(0.62, -0.04, 0.16) }, uMHL: { value: 0.5 }, uYouth: { value: 0 },
 };
 const MAX_STICK = 24;
 
@@ -84,7 +84,7 @@ const MAX_STICK = 24;
 const ZONE_GLSL = /* glsl */`
   varying vec3 vDir; varying vec3 vRest; varying vec3 vHead;
   uniform vec3 uHair; uniform float uHL, uHLBack, uSide, uCheekSide, uCheekFront;
-  uniform float uOwnHair, uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal; uniform vec3 uFHL; uniform vec3 uLipCol, uLidCol; uniform vec4 uLipBox;
+  uniform float uOwnHair, uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal, uMHL, uYouth; uniform vec3 uFHL; uniform vec3 uLipCol, uLidCol; uniform vec4 uLipBox;
   uniform sampler2D uAtlas; uniform sampler2D uTat; uniform sampler2D uTat2; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
   float hsh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -217,7 +217,7 @@ function skinMaterial(map, color = SKIN_TINT) {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, hairU);
     s.vertexShader = ZONE_VS_HEAD + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = aDir; vRest = aRest; vHead = aHead;');
-    s.fragmentShader = ZONE_GLSL + 'float hairAmt; float beardAmt; float stickAmt; float lipAmt; float tatAmt; float stbAmt;\n' + s.fragmentShader
+    s.fragmentShader = ZONE_GLSL + 'float hairAmt; float beardAmt; float stickAmt; float lipAmt; float tatAmt; float stbAmt; float ownHM = 0.0;\n' + s.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           float hair, hairLen, beard, beardLen, brow, lips;
@@ -246,19 +246,52 @@ function skinMaterial(map, color = SKIN_TINT) {
             ownH = uOwnHair * max(clamp(blond, 0.0, 1.0) * (1.0 - faceOv) * smoothstep(1.0, 1.25, earQ) * smoothstep(-0.55, -0.4, vHead.y), hair);
             ownH = max(ownH, uOwnHair * (1.0 - faceOv) * smoothstep(1.0, 1.25, earQ) * max(smoothstep(0.0, 0.06, vHead.y - mix(0.1, 0.5, smoothstep(0.05, 0.4, vHead.z))), smoothstep(-0.05, -0.2, vHead.z) * smoothstep(-0.45, -0.3, vHead.y))); // whole scalp
             vec3 dk = vec3(0.075, 0.048, 0.032) * (0.45 + 2.2 * dot(sc, vec3(0.333))); // dark brown-black, keeping the strand detail
-            if (uOwnHair > 0.5) { // her photo has a dark painted root band + blurry blobs under the hair: one clean, soft hairline instead
+            // his sculpted short hair: hair texels are dark and nearly grey, skin is warm (r >> b); outside the face/ears,
+            // keep the photo's own colour (no skin-tone remap) and shade it matte
+            float warm = (sampledDiffuseColor.r - sampledDiffuseColor.b) / max(sampledDiffuseColor.r, 0.02);
+            float ownM = uOwnHair * (1.0 - uStyle) * smoothstep(0.3, 0.16, warm) * smoothstep(0.35, 0.2, lm) * (1.0 - faceOv * step(vHead.y, 0.5)) * smoothstep(1.0, 1.2, earQ) * smoothstep(-0.6, -0.45, vHead.y);
+            diffuseColor.rgb = mix(diffuseColor.rgb, sampledDiffuseColor.rgb * vec3(0.8, 0.78, 0.76), ownM);
+            if (uStyle < 0.5 && uOwnHair > 0.5) {
+              // a lower, fuller hairline: short hair painted down over the top of the forehead, crisp line-up, squared temples
+              float thM = atan(abs(vHead.x), vHead.z + 0.02);
+              float hyM = uMHL + 0.03 * smoothstep(0.35, 0.7, thM);
+              float grain = hsh(floor(vHead * 900.0)), jm = (vnoise(vec3(vHead.x * 300.0, vHead.y * 20.0, vHead.z * 300.0)) - 0.5) * 0.012;
+              float hl = smoothstep(hyM - 0.006, hyM + 0.012, vHead.y + jm) * smoothstep(0.1, 0.3, vHead.z) * (1.0 - smoothstep(0.85, 1.0, thM));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.024, 0.02) * (0.3 + 1.5 * grain) * (0.7 + 0.6 * vnoise(vHead * 140.0)), hl * (1.0 - ownM) * 0.94);
+              ownM = max(ownM, hl);
+              // younger: even out the photo's creases/eye bags/spots on the face (pull texel brightness toward the cheek average)
+              vec3 avgL = uLidCol / 0.8; float la = dot(avgL, vec3(0.3, 0.59, 0.11)), ls = dot(sampledDiffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+              float ratio = la / max(ls, 0.002);
+              float fm = faceOv * smoothstep(0.32, 0.22, vHead.y) * smoothstep(-1.0, -0.85, vHead.y) * smoothstep(4.0, 2.6, ratio) * (1.0 - step(0.12, sock)) * (1.0 - ownM) * (1.0 - lips);
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(0.002)) * avgL, fm * uYouth);
+            }
+            ownH *= uStyle; // the recolour/repaint below is for her scan only
+            if (uOwnHair > 0.5 && uStyle > 0.5) { // her photo has a dark painted root band + blurry blobs under the hair: one clean, soft hairline instead
               float thH = atan(abs(vHead.x), vHead.z + 0.02);
-              float hyF = uFHL.x + uFHL.y * smoothstep(0.2, 1.2, thH);
-              float wisp = (vnoise(vec3(vHead.x * 240.0, vHead.y * 9.0, vHead.z * 240.0)) - 0.5) * 0.022 + (vnoise(vHead * 30.0) - 0.5) * 0.02;
-              float scalpF = smoothstep(hyF - 0.006, hyF + 0.028, vHead.y + wisp);
-              float front = smoothstep(-0.1, 0.15, vHead.z) * (1.0 - smoothstep(1.3, 1.5, thH));
+              // rounded hairline: recessed temples, then sweeping down in front of the ear
+              float hyF = uFHL.x + uFHL.y * smoothstep(0.15, 0.85, thH);
+              hyF = mix(hyF, 0.18, smoothstep(0.72, 1.3, thH));
+              float wisp = (vnoise(vec3(vHead.x * 260.0, vHead.y * 10.0, vHead.z * 260.0)) - 0.5) * 0.018 + (vnoise(vHead * 24.0) - 0.5) * 0.012;
+              // soft edge: dense hair above, a thin fringe of fine, sparse baby hairs below it
+              float strands = smoothstep(0.62, 0.8, vnoise(vec3(vHead.x * 520.0, vHead.y * 16.0, vHead.z * 520.0)));
+              float scalpF = smoothstep(hyF - 0.008, hyF + 0.026, vHead.y + wisp);
+              scalpF = max(scalpF, strands * 0.6 * smoothstep(hyF - 0.028, hyF, vHead.y + wisp));
+              scalpF *= smoothstep(1.0, 1.25, earQ); // never over the ear
+              float front = smoothstep(-0.3, 0.0, vHead.z) * (1.0 - smoothstep(1.5, 1.7, thH));
               float below = (1.0 - scalpF) * front * smoothstep(hyF - uFHL.z, hyF - uFHL.z * 0.5, vHead.y);
               vec3 skinC = diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(0.002)) * uLidCol * 1.25;
               diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb, skinC * 0.97), below);
               ownH = mix(ownH, scalpF, front);
+              // at the edge the photo underneath is skin (bright), so dk would come out blond: keep edge hairs dark
+              // and lift the photo's painted dark root band just above the line to her mid-brown
+              vec3 edgeC = vec3(0.085, 0.056, 0.037); // = dk of her mid-brown strands
+              float comb = vnoise(vec3(vHead.x * 300.0, vHead.y * 12.0, vHead.z * 300.0)) * 0.6 + vnoise(vec3(vHead.x * 90.0, vHead.y * 5.0, vHead.z * 90.0)) * 0.4; // strands combed back
+              dk = mix(dk, max(dk, edgeC * (0.55 + 0.9 * comb)), front * (1.0 - smoothstep(hyF + 0.06, hyF + 0.14, vHead.y)));
+              dk = mix(dk, edgeC * (0.85 + 0.3 * strands), front * (1.0 - smoothstep(hyF, hyF + 0.03, vHead.y)));
             }
             diffuseColor.rgb = mix(diffuseColor.rgb, dk, ownH);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.04, 0.018) * (0.6 + dot(sc, vec3(0.5))), uOwnHair * faceOv * smoothstep(0.11, 0.06, length(vec2(abs(vHead.x) - 0.23, vHead.y - 0.12))) * smoothstep(0.09, 0.04, max(sc.r, max(sc.g, sc.b)) - min(sc.r, min(sc.g, sc.b)) + max(sc.r - sc.b, 0.0)) * smoothstep(0.78, 0.62, dot(sc, vec3(0.333)))); // dark irises (grey/blue, low-sat texels by the eyes)
+            ownHM = ownM;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.04, 0.018) * (0.6 + dot(sc, vec3(0.5))), uOwnHair * uStyle * faceOv * smoothstep(0.11, 0.06, length(vec2(abs(vHead.x) - 0.23, vHead.y - 0.12))) * smoothstep(0.09, 0.04, max(sc.r, max(sc.g, sc.b)) - min(sc.r, min(sc.g, sc.b)) + max(sc.r - sc.b, 0.0)) * smoothstep(0.78, 0.62, dot(sc, vec3(0.333)))); // dark irises (grey/blue, low-sat texels by the eyes)
           }
           lips *= mix(1.0, smoothstep(2.4, 4.2, sampledDiffuseColor.r / max(sampledDiffuseColor.g, 0.002)), uReal);
           #endif
@@ -285,14 +318,14 @@ function skinMaterial(map, color = SKIN_TINT) {
             float st = vnoise(vec3(vHead.x * mix(110.0, 5.0, sk), vHead.y * mix(5.0, 110.0, sk), vHead.z * 4.0));
             scalp = uHair * (0.55 + 0.75 * st);
           }
-          if (uReal > 0.5) { // scan: sleek gelled-back hair (matches the cap in buildFemaleHair), soft clean hairline
+          if (uReal > 0.5 && uStyle > 0.5) { // scan: sleek gelled-back hair (matches the cap in buildFemaleHair), soft clean hairline
             scalp *= 0.7; // match the cap's tone so there's no grey band at the hairline
             hair = max(hair, smoothstep(0.43, 0.5, vHead.y + 0.03 * abs(vHead.x) + (vnoise(vec3(vHead.x * 220.0, vHead.y * 12.0, vHead.z * 220.0)) - 0.5) * 0.04) * 0.9);
           }
           hair *= 1.0 - uOwnHair; // her own hair is in the texture: no painted scalp
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, hair * mix(0.8, 0.97, uStyle));
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, brow * 0.7);
-          hairAmt = max(hair, ownH); beardAmt = max(beard, brow);
+          hairAmt = max(max(hair, ownH), ownHM); beardAmt = max(beard, brow);
           float tat = tatMask(); tatAmt = tat; // slightly bled, blue-black ink
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.02, 0.03), tat * 0.92);
           vec3 zc; float zm = zitMask(zc);
@@ -311,7 +344,7 @@ function skinMaterial(map, color = SKIN_TINT) {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, max(hairAmt, beardAmt)); roughnessFactor = mix(roughnessFactor, 0.3, max(stickAmt, lipAmt * 0.6)); roughnessFactor = mix(roughnessFactor, 0.16, lipAmt * uLipAmt); roughnessFactor = mix(roughnessFactor, 0.55, hairAmt * uStyle); roughnessFactor *= mix(0.85, 1.15, vnoise(vHead * 60.0)); { vec2 cq = vec2((abs(vHead.x) - 0.36) / 0.16, (vHead.y + 0.02) / 0.1); float glow = exp(-dot(cq, cq)) * smoothstep(0.4, 0.6, vHead.z); roughnessFactor = mix(roughnessFactor, mix(0.62, 0.3, glow), uBlush * (1.0 - lipAmt) * (1.0 - hairAmt)); roughnessFactor = mix(roughnessFactor, max(roughnessFactor, mix(0.72, 0.45, glow)), uReal * (1.0 - lipAmt)); }')
       // scanned head: the coloured rim lights sit behind her; let them only graze the silhouette, not the front of the nose/chin
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
-        'getDirectionalLightInfo( directionalLight, directLight );\n{ float back = smoothstep(0.05, -0.35, directLight.direction.z); float edge = (1.0 - smoothstep(0.2, 0.55, normalize(vDir).z)) * smoothstep(0.3, 0.7, 1.0 - dot(geometryNormal, geometryViewDir)); directLight.color *= mix(1.0, mix(0.08, 1.0, edge), back * uReal); }'))
+        'getDirectionalLightInfo( directionalLight, directLight );\n{ float back = smoothstep(0.05, -0.35, directLight.direction.z); float edge = (1.0 - smoothstep(0.2, 0.55, normalize(vDir).z)) * smoothstep(0.3, 0.7, 1.0 - dot(geometryNormal, geometryViewDir)); directLight.color *= mix(1.0, mix(0.08, 1.0, edge), back * uReal); directLight.color *= mix(1.0, 0.25, back * ownHM); }'))
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ float hm = max(hairAmt, beardAmt); material.sheenColor *= (1.0 - hm * 0.9) * (1.0 - stickAmt) * (1.0 - tatAmt * 0.85) * (1.0 - stbAmt * 0.6); material.specularColor *= (1.0 - tatAmt * 0.5) * (1.0 - stbAmt * 0.35); material.clearcoat *= 1.0 - hm; material.specularColor *= 1.0 - hm * 0.6; material.sheenColor *= 1.0 - hm * uReal; material.roughness = mix(material.roughness, 0.88, hm * uReal); material.specularColor *= 1.0 - hm * 0.8 * uReal; }');
   };
   return m;
@@ -443,6 +476,8 @@ function eyeMaterial(src) {
   return m;
 }
 
+// his skull (head space): the scan's hair volume was his cranium, so the buzz cut is fitted to a measured-proportion ellipsoid
+const MALE_SKULL = { C: new THREE.Vector3(0, 0.16, 0.1), R: new THREE.Vector3(0.64, 0.8, 0.76) };
 // Load order (keeps first paint fast, esp. on phones): the male scan is the only thing on the critical path;
 // shaders are compiled before reveal (no first-frame hitch), then her rig is built in the background.
 const progress = (f, label) => dispatchEvent(new CustomEvent('blem:progress', { detail: { f, label } }));
@@ -450,7 +485,7 @@ async function loadHead() {
   hairU.uAtlas.value = buildAtlas();
   hairU.uTat.value = buildTattoo('BlemInk');
   progress(0.02, 'LOADING THE ARTIST');
-  try { maleRig = await buildScanRig('models/m004/', (f) => progress(0.05 + f * 0.8, 'LOADING THE ARTIST')); }
+  try { maleRig = await buildScanRig('models/m012/', (f) => progress(0.05 + f * 0.8, 'LOADING THE ARTIST'), { noOpacity: true, normalK: 0.28, lobe: [0.605, -0.165, -0.05], youth: 1 }); }
   catch (e) { console.error('male scan failed, using fallback head', e); await loadFacecap(); }
   rig = null; await applyLook();
   progress(0.9, 'WARMING UP THE INK');
@@ -529,12 +564,12 @@ async function loadFacecap() { // fallback head, only if the scan fails to load
 // ---------------------------------------------------------------- the female head: a separate scanned model (see femhead.js)
 let maleRig = null, femRig = null, rig = null, femalePromise = null;
 async function buildFemaleRig() { femRig = await buildScanRig('models/f004/'); return femRig; }
-async function buildScanRig(base, onProgress) {
-  const F = await loadFemaleHead(base, onProgress);
+async function buildScanRig(base, onProgress, opt = {}) {
+  const F = await loadFemaleHead(base, onProgress, opt);
   F.root.visible = false; head.add(F.root);
   const f = F.face, g = f.geometry, pos = g.attributes.position, n = pos.count;
   f.material = skinMaterial(F.headMap, 0xffffff);
-  f.material.normalMap = F.normalMap; f.material.normalScale.set(0.55, 0.55);
+  f.material.normalMap = F.normalMap; f.material.normalScale.setScalar(opt.normalK ?? 0.55); // (lower = fewer deep creases: reads younger)
   // the scan's nose/chin are tight convex spots: strong env/spec there read as a pink plastic patch
   f.material.sheen = 0.06; f.material.clearcoat = 0.01; f.material.specularIntensity = 0.4; f.material.envMapIntensity = 0.35;
   // head space == her local space (baked in femhead.js)
@@ -549,25 +584,50 @@ async function buildScanRig(base, onProgress) {
   const lb = F.lipBox, lc = lb.getCenter(new THREE.Vector3()), ls = lb.getSize(new THREE.Vector3());
   const sr = { root: F.root, face: f, M: f.morphTargetDictionary, eyeL: F.eyeL, eyeR: F.eyeR, eyeRest: { L: F.eyeL.rotation.clone(), R: F.eyeR.rotation.clone() },
     toHeadM: new THREE.Matrix4(), cranC: cC, radii: rad, headBox: box, sideNeg: F.sideNeg, eyeMeshes: F.eyeMeshes, real: true,
-    hp: pos.array, skinAvg: F.skinAvg, lipAt: [lc.x + ls.x * 0.17, lb.min.y + ls.y * 0.3, lb.max.z], lip: new THREE.Vector4(lc.x, lc.y, ls.x * 0.5, ls.y * 0.5), parts: F };
-  if (!F.ownHair) { sr.hairG = buildFemaleHair(pos.array); f.add(sr.hairG.group); }
+    hp: pos.array, skinAvg: F.skinAvg, lipAt: [lc.x + ls.x * 0.17, lb.min.y + ls.y * 0.3, lb.max.z], lip: new THREE.Vector4(lc.x, lc.y, ls.x * 0.5, ls.y * 0.5), parts: F, lobe: opt.lobe, youth: opt.youth || 0 };
+  if (F.hair) hairCards(F.hair, cC);
+  if (!F.ownHair) { sr.hairG = buildFemaleHair(pos.array, opt.buzz, opt.skull); f.add(sr.hairG.group); }
   if (F.body) { F.body.visible = false; bust.add(F.body); } // real torso: bust space == head space at rest
   return sr;
+}
+
+// The scans' alpha-card hair: flat cards lit with their own normals look faceted, and the coloured rims streak along
+// their edges. Shade them like one soft volume instead: normals point out from the cranium (both card sides), matte,
+// almost no specular, rims damped to a soft edge glow, alpha-to-coverage for smooth strand edges under MSAA.
+function hairCards(mesh, C) {
+  const g = mesh.geometry, p = g.attributes.position, n = g.attributes.normal, v = new THREE.Vector3(), o = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).sub(C).multiply(new THREE.Vector3(1, 0.8, 1)).normalize();
+    o.fromBufferAttribute(n, i); if (o.dot(v) < 0) o.negate();
+    v.multiplyScalar(0.8).addScaledVector(o, 0.2).normalize(); n.setXYZ(i, v.x, v.y, v.z);
+  }
+  n.needsUpdate = true;
+  const old = mesh.material;
+  const m = new THREE.MeshStandardMaterial({ map: old.map, color: old.color, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide,
+    roughness: 0.92, metalness: 0, envMapIntensity: 0.25 });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', '')) // radial normals already face out on both sides
+      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
+        'getDirectionalLightInfo( directionalLight, directLight );\ndirectLight.color *= mix(1.0, 0.35, smoothstep(0.05, -0.35, directLight.direction.z));'));
+  };
+  m.customProgramCacheKey = () => 'hairCards';
+  old.dispose(); mesh.material = m;
 }
 
 // Her hair: sleek, gelled back into a high bun. The scan's skin stops at the forehead (its afro volume was the
 // cranium), so the scalp is an ellipsoid fitted to the upper skull, pulled down onto the skin near the hairline
 // so it never floats or clips, with streaks combed toward the bun. Cheap: two meshes, no shells.
 const HAIR_GLSL = /* glsl */`
-  varying vec3 vHP; varying float vEdge; uniform vec3 uHC, uHB, uSkin; uniform float uBun, uUnder; float skinF = 0.0;
+  varying vec3 vHP; varying float vEdge; uniform vec3 uHC, uHB, uSkin; uniform float uBun, uUnder, uBuzz; float skinF = 0.0;
   float hh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float hn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
     return mix(mix(hh(i), hh(i + vec2(1, 0)), f.x), mix(hh(i + vec2(0, 1)), hh(i + vec2(1, 1)), f.x), f.y); }
 `;
-function hairMaterial(isBun, under = false) {
+function hairMaterial(isBun, under = false, buzz = false) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0x15100c, roughness: 0.9, sheen: 0.25, sheenRoughness: 0.8, sheenColor: new THREE.Color(0x5a3c2a),
     specularIntensity: 0.12, envMapIntensity: 0.04 }); // matte, natural hair
-  m.userData.u = { uHC: { value: new THREE.Vector3() }, uHB: { value: new THREE.Vector3(0, 1, 0) }, uBun: { value: isBun ? 1 : 0 }, uUnder: { value: under ? 1 : 0 }, uSkin: { value: new THREE.Color(0.3, 0.17, 0.11) } };
+  m.userData.u = { uHC: { value: new THREE.Vector3() }, uHB: { value: new THREE.Vector3(0, 1, 0) }, uBun: { value: isBun ? 1 : 0 }, uUnder: { value: under ? 1 : 0 }, uBuzz: { value: buzz ? 1 : 0 }, uSkin: { value: new THREE.Color(0.3, 0.17, 0.11) } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, m.userData.u);
     sh.vertexShader = 'attribute float aEdge; varying vec3 vHP; varying float vEdge;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHP = position; vEdge = aEdge;');
@@ -578,12 +638,19 @@ function hairMaterial(isBun, under = false) {
         float az = atan(dot(q, U), dot(q, V)), pol = acos(clamp(dot(q, B), -1.0, 1.0));
         if (uUnder > 0.5) { // fill layer: the whole skull except the face, the ears and below the nape
           vec3 dq = normalize(vHP - uHC);
-          vec3 e = vec3((max(-vHP.x, 0.0) - 0.62) / 0.17, (vHP.y + 0.06) / 0.28, (vHP.z + 0.06) / 0.17);
+          vec3 e = vec3(((uBuzz > 0.5 ? abs(vHP.x) : max(-vHP.x, 0.0)) - 0.62) / 0.17, (vHP.y + 0.06) / 0.28, (vHP.z + 0.06) / 0.17);
           if ((dq.z > 0.6 && vEdge < -0.09) || length(e) < 0.8 || vHP.y < -0.7) discard; // (sunk + skin-coloured below the hairline, so it can sit under the face edge)
           diffuseColor.rgb *= 0.6;
           // below her hairline, in front of the ears and down the nape, it plugs holes in the scan: skin, not hair (behind the ears it stays tucked hair)
           float fr = 1.0 - smoothstep(1.45, 1.6, atan(abs(vHP.x), vHP.z + 0.02)), lo = 1.0 - smoothstep(-0.5, -0.38, vHP.y);
           skinF = (1.0 - smoothstep(-0.03, 0.0, vEdge)) * max(fr, lo);
+        }
+        else if (uBuzz > 0.5) { // buzz cut: very short dense grain, scalp showing through, thinning out softly at the hairline
+          if (vEdge < 0.0) discard;
+          float g = hh(floor(vec2(vHP.x + vHP.z * 0.7, vHP.y - vHP.z * 0.3) * 700.0));
+          float dens = smoothstep(0.0, 0.025, vEdge + (hn(vec2(az * 400.0, pol * 60.0)) - 0.5) * 0.008); // crisp line-up
+          diffuseColor.rgb *= (0.65 + 0.7 * g) * mix(0.85, 1.1, hn(vec2(az * 6.0, pol * 4.0)));
+          skinF = 1.0 - dens * mix(0.8, 0.92, g);
         }
         else if (uBun < 0.5) { // wispy hairline: individual strand tips break up the edge, thinning toward it
           float wisp = hn(vec2(az * 260.0, pol * 18.0)) * 0.7 + hn(vec2(az * 90.0, pol * 6.0)) * 0.3;
@@ -594,15 +661,15 @@ function hairMaterial(isBun, under = false) {
         // cap: strands run along meridians into the bun; bun: a coiled twist around its axis
         vec2 sp = uBun > 0.5 ? vec2(az * 5.0 + pol * 9.0, pol * 2.0) : vec2(az * 34.0, pol * 2.5);
         float st = hn(sp) * 0.55 + hn(sp * vec2(3.1, 1.0) + 7.0) * 0.45;
-        diffuseColor.rgb *= mix(0.55, 1.35, st);
+        if (uBuzz < 0.5) diffuseColor.rgb *= mix(0.55, 1.35, st);
         if (uBun > 0.5) diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(0.0, 0.5, abs(sin(az * 2.5 + pol * 4.5)))); // grooves between the twists
         diffuseColor.rgb = mix(diffuseColor.rgb, uSkin, skinF);
       }`).replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.sheenColor *= 1.0 - skinF; material.roughness = mix(material.roughness, 0.6, skinF);');
   };
-  m.customProgramCacheKey = () => 'hair' + (isBun ? 'b' : 'c') + (under ? 'u' : '');
+  m.customProgramCacheKey = () => 'hair' + (isBun ? 'b' : 'c') + (under ? 'u' : '') + (buzz ? 'z' : '');
   return m;
 }
-function buildFemaleHair(hp) {
+function buildFemaleHair(hp, buzz = false, skull = null) {
   // 1) skull ellipsoid measured from the skin: front/back of the forehead band, width above the ears
   let zMax = -9, xMax = 0;
   for (let i = 0; i < hp.length; i += 3) {
@@ -611,7 +678,7 @@ function buildFemaleHair(hp) {
     if (y > 0.28 && y < 0.55) xMax = Math.max(xMax, Math.abs(x));
   }
   // only the face mask + ears are skin (the back of the skull was the afro), so length comes from proportion
-  const C = new THREE.Vector3(0, 0.2, zMax - 0.74), RAD = new THREE.Vector3(xMax * 1.02, 0.86, 0.78);
+  const C = skull ? skull.C.clone() : new THREE.Vector3(0, 0.2, zMax - 0.74), RAD = skull ? skull.R.clone() : new THREE.Vector3(xMax * 1.02, 0.86, 0.78);
   // 2) skin radius per direction (max over the skin) so the cap can hug the scan where they meet
   const NA = 96, NE = 48, SR = new Float32Array(NA * NE);
   const bin = (d) => { const az = Math.atan2(d.x, d.z), el = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1));
@@ -621,23 +688,23 @@ function buildFemaleHair(hp) {
   // 3) cap = ellipsoid shell, only above her hairline
   const sg = new THREE.SphereGeometry(1, 160, 110), P = sg.attributes.position, keep = new Uint8Array(P.count), edge = new Float32Array(P.count);
   const d = new THREE.Vector3(), p = new THREE.Vector3();
-  const OFF = 0.035;
+  const OFF = buzz ? 0.008 : 0.035; // buzz cut: hugs the skull
   for (let i = 0; i < P.count; i++) {
     d.fromBufferAttribute(P, i);
     p.copy(d).multiply(RAD).add(C); // ellipsoid point
     // her hairline, carried further down the nape so the cap tucks into the neck
     const th = Math.atan2(Math.abs(p.x), p.z + 0.02);
-    let hy = Math.min(hairHyF(th), 0.47 - 0.03 * Math.abs(p.x)) - 0.1 * smooth(1.8, 2.5, th); // (further down, it grazed the neck in shards)
+    let hy = buzz ? hairHyB(th) : Math.min(hairHyF(th), 0.47 - 0.03 * Math.abs(p.x)) - 0.1 * smooth(1.8, 2.5, th); // (further down, it grazed the neck in shards)
     // sides: carry the cap down around the ears (tucked-back hair) so the scan's gaps at temples/ears are covered
     // (only from the ear back: in front of it the cap grazed the temple skin and broke into dark specks)
     hy = Math.min(hy, hy + (0.02 - hy) * smooth(1.5, 1.75, th));
-    const eq = p.x > 0 ? 9 : Math.hypot((-p.x - 0.62) / 0.17, (p.y + 0.06) / 0.28, (p.z + 0.06) / 0.17); // her ear (-x only: the scan has none at +x)
+    const eq = p.x > 0 && !buzz ? 9 : Math.hypot((Math.abs(p.x) - 0.62) / 0.17, (p.y + 0.06) / 0.28, (p.z + 0.06) / 0.17); // her ear (-x only: the scan has none at +x)
     const dir = p.clone().sub(C), rE = dir.length(); dir.divideScalar(rE);
     const rS = SR[bin(dir)];
     // near the hairline sit just on the skin; further up, the fitted dome (+ a little volume)
     const u = smooth(hy, hy + 0.16, p.y);
     const u2 = smooth(hy, hy + 0.3, p.y);
-    let r = rE * (1 - 0.13 * (1 - u2)) + OFF * u; // tuck the lower edge in toward the scalp
+    let r = rE * (1 - (buzz ? 0.05 : 0.13) * (1 - u2)) + OFF * u; // tuck the lower edge in toward the scalp
     if (rS) r = Math.max(rS + 0.004 + 0.02 * u, rS + (r - rS) * u);
     P.setXYZ(i, C.x + dir.x * r, C.y + dir.y * r, C.z + dir.z * r);
     edge[i] = Math.min(p.y - hy, (eq - 1) * 0.3);
@@ -650,10 +717,10 @@ function buildFemaleHair(hp) {
   const idx = sg.index.array, ni = [];
   for (let t = 0; t < idx.length; t += 3) if (edge[idx[t]] > -0.12 || edge[idx[t + 1]] > -0.12 || edge[idx[t + 2]] > -0.12) ni.push(idx[t], idx[t + 1], idx[t + 2]);
   sg.setIndex(ni); sg.computeVertexNormals();
-  const capM = hairMaterial(false), cap = new THREE.Mesh(sg, capM);
+  const capM = hairMaterial(false, false, buzz), cap = new THREE.Mesh(sg, capM);
   cap.raycast = () => {};
   // slightly smaller copy under it, reaching further past the hairline: no see-through gaps between strands
-  const underM = hairMaterial(false, true), under = new THREE.Mesh(full, underM);
+  const underM = hairMaterial(false, true, buzz), under = new THREE.Mesh(full, underM);
   // depth-biased back: where it grazes the neck it loses to the scan's own skin instead of slicing through it as slivers
   underM.polygonOffset = true; underM.polygonOffsetFactor = 6; underM.polygonOffsetUnits = 6;
   const UK = 0.988; under.scale.setScalar(UK); under.position.copy(C).multiplyScalar(1 - UK); under.raycast = () => {};
@@ -670,8 +737,9 @@ function buildFemaleHair(hp) {
     new THREE.MeshPhysicalMaterial({ color: GOLD, metalness: 1, roughness: 0.18, clearcoat: 0.6, envMapIntensity: 2.2 }));
   cuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), B);
   cuff.position.copy(C).addScaledVector(B, rTop + OFF + 0.01); cuff.raycast = () => {};
-  const group = new THREE.Group(); group.add(under, cap, bun, cuff);
-  window.__dbg.femHair = { C, RAD, B, bunC };
+  const group = new THREE.Group(); group.add(under, cap);
+  if (buzz) { bun.geometry.dispose(); cuff.geometry.dispose(); return { group, mats: [capM, underM] }; }
+  group.add(bun, cuff);
   return { group, mats: [capM, underM, bunM] };
 }
 function setRig(r) {
@@ -685,7 +753,7 @@ function setRig(r) {
   eyeTargets.length = 0; eyeTargets.push(...r.eyeMeshes);
 }
 // her photo texture remapped onto each tone (sRGB targets for the cheek average)
-const REAL_TONE = { deep: 0x6a412c, tan: 0xa06e50, light: 0xdaa888 };
+const REAL_TONE = { deep: 0x6a412c, tan: 0xa06e50, light: 0xcf9a7a }; // light: warm peach, not pasty
 
 // ---------------------------------------------------------------- looks (skin tone × M/F)
 let toHeadM = null, cranC = null, radii = null, headBox = null;
@@ -756,15 +824,15 @@ function applyRealLook(T, S) {
   R.face.material.color.setRGB(tgt.r / lin(avg[0]), tgt.g / lin(avg[1]), tgt.b / lin(avg[2]), THREE.LinearSRGBColorSpace);
   // hair/brow-dark parts of the texture only partly follow the tone
   const hk = new THREE.Color().lerpColors(new THREE.Color(1, 1, 1), R.face.material.color, 0.45);
-  for (const m of [R.parts.vol, R.parts.hair]) m.material.color.setScalar(0.9); // her curls keep their own colour whatever the skin tone
-  R.parts.mouth.material.color.copy(hk);
-  hairU.uReal.value = 1; hairU.uLipBox.value.copy(R.lip); hairU.uOwnHair.value = R.parts.ownHair ? 1 : 0;
+  for (const m of [R.parts.vol, R.parts.hair]) m?.material.color.setScalar(0.9); // her curls keep their own colour whatever the skin tone
+  R.parts.mouth?.material.color.copy(hk);
+  hairU.uYouth.value = R.youth * { deep: 0.3, tan: 0.42, light: 0.55 }[cur.tone]; // lighter remaps stretch his texture's creases more hairU.uReal.value = 1; hairU.uLipBox.value.copy(R.lip); hairU.uOwnHair.value = R.parts.ownHair ? 1 : 0;
   hairU.uLidCol.value.set(...avg.map((c) => Math.pow(c, 2.2) * 0.8)); // lids: a touch darker than her cheeks
   const isF = cur.sex === 'f';
   hairU.uStyle.value = S.style; hairU.uStub.value = 0; hairU.uBrowK.value = 0; hairU.uLipAmt.value = isF ? 0.55 : 0;
   hairU.uHair.value.set(cur.tone === 'light' ? 0x24160c : 0x120c08); // painted edges match the cap
   if (R.hairG) for (const m of R.hairG.mats) { m.color.copy(hairU.uHair.value).multiplyScalar(1.15); m.userData.u.uSkin.value.copy(tgt).multiplyScalar(0.85); }
-  R.parts.lashes.material.color.set(0x040302); R.parts.hair.material.color.set(0x1a120c); // dark lashes on every tone (the texture's own read pale on light skin)
+  R.parts.lashes?.material.color.set(0x040302); R.parts.hair?.material.color.set(isF ? 0x5c412e : 0x1a120c); // her bun cards: same mid-brown as her painted hair // dark lashes on every tone (the texture's own read pale on light skin)
   hairU.uLipCol.value.set({ deep: 0x6e2c2c, tan: 0x9a4446, light: 0xb65a64 }[cur.tone]);
   hairU.uBlush.value = 0; // her scan already has natural colour; painted blush read as a dark band across the lower face
   hairU.uTat2.value?.dispose(); hairU.uTat2.value = buildFaceMarks(cur.sex, true);
@@ -773,7 +841,7 @@ function applyRealLook(T, S) {
     const u = R.parts.body.material.userData.u; u.uTint.value.copy(R.face.material.color); u.uSkinRef.value.set(...avg.map((c) => Math.pow(c, 2.2)));
   }
   buildBody(S, R.parts.body);
-  buildAccessories({ ...S, ownHoops: isF, lipAt: R.lipAt }, T, R.hp);
+  buildAccessories({ ...S, ownHoops: isF, lipAt: R.lipAt, lobe: R.lobe }, T, R.hp);
   buildBraids(T, R.hp, true);
   const hint = document.getElementById('hint'); if (hint) hint.textContent = `DRAG A PATCH ONTO ${isF ? 'HER' : 'HIS'} FACE`;
   if (document.getElementById('zitBtn').classList.contains('on')) spawnZits();
@@ -782,10 +850,13 @@ function applyRealLook(T, S) {
 function faceMarksF(c, g, px, py, k, real = false) {
   // winged liner on both eyes (outer corners at x ≈ ±0.37), tiny heart under the viewer's-right eye
   g.lineCap = 'round'; g.lineWidth = 6;
-  if (real) for (const sd of [-1, 1]) { // scanned head has real lashes: just a flick off the outer corner
-    g.lineWidth = 5; g.beginPath(); g.moveTo(px(sd * 0.27), py(0.152));
-    g.quadraticCurveTo(px(sd * 0.33), py(0.15), px(sd * 0.355), py(0.14));
-    g.lineTo(px(sd * 0.42), py(0.175)); g.lineTo(px(sd * 0.35), py(0.152)); g.stroke();
+  if (real) for (const sd of [-1, 1]) { // scanned head has real lashes: a tapered liner along the upper lash line + a soft wing
+    g.beginPath(); g.moveTo(px(sd * 0.15), py(0.141));
+    g.quadraticCurveTo(px(sd * 0.25), py(0.165), px(sd * 0.345), py(0.131)); // lower edge, on the lash roots
+    g.lineTo(px(sd * 0.415), py(0.163)); // wing tip
+    g.quadraticCurveTo(px(sd * 0.36), py(0.152), px(sd * 0.33), py(0.147));
+    g.quadraticCurveTo(px(sd * 0.25), py(0.177), px(sd * 0.15), py(0.145)); // upper edge: thicker toward the outer corner
+    g.closePath(); g.fill();
   }
   for (const sd of real ? [] : [-1, 1]) {
     g.beginPath(); g.moveTo(px(sd * 0.16), py(0.168));
@@ -821,6 +892,9 @@ function buildAccessories(S, T, hp) {
     if (S.style > 0.5) { // big gold hoops
       const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.009, 10, 48), gold);
       hoop.rotation.y = Math.PI / 2; hoop.position.set(sd * 0.64, -0.2 - 0.08, -0.07); accG.add(hoop);
+    } else if (S.lobe) { // measured lobe of this scan
+      const stud = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), ice);
+      stud.scale.x = 0.45; stud.position.set(sd * S.lobe[0], S.lobe[1], S.lobe[2]); accG.add(stud);
     } else { // iced studs, set in the lobe: lowest ear vertex, then the outermost point just above it
       let lo = null;
       for (let i = 0; i < hp.length; i += 3) { const x = hp[i], y = hp[i + 1], z = hp[i + 2];
@@ -849,6 +923,18 @@ function buildAccessories(S, T, hp) {
 // Braids are tubes laid over a radial envelope of head + neck + torso, so they drape instead of clipping.
 // They live in bust space and blend between the head's transform (roots) and the body's (hanging ends).
 const HAIR_BLEND = { value: new THREE.Matrix4() };
+const hairHyM = (th) => { // men's hairline (matches the shader's male branch): line-up, sideburns, clean arc over the ear, tapered nape
+  let hy = 0.6 + 0.02 * smooth(0, 0.3, th);
+  hy += (0.66 - hy) * smooth(0.42, 0.66, th); hy += (-0.02 - hy) * smooth(0.86, 1.22, th);
+  hy += (0.2 - hy) * smooth(1.33, 1.47, th); hy += (-0.52 - hy) * smooth(1.8, 2.2, th);
+  return hy;
+};
+const hairHyB = (th) => { // buzz cut: low, straight line-up that overlaps the top edge of the scan's forehead skin
+  let hy = 0.5 - 0.012 * smooth(0, 0.7, th); // straight across the front
+  hy += (0.3 - hy) * smooth(0.72, 0.86, th); // temple corner, then the sideburn runs straight down in front of the ear
+  hy += (-0.14 - hy) * smooth(0.86, 1.0, th); hy += (0.2 - hy) * smooth(1.33, 1.47, th); hy += (-0.55 - hy) * smooth(1.8, 2.3, th);
+  return hy;
+};
 const hairHyF = (th) => { // her hairline height around the head (must match the shader's female branch)
   let hy = 0.48 + 0.03 * smooth(0, 0.5, th);
   hy += (0.42 - hy) * smooth(0.6, 1.0, th); hy += (0.24 - hy) * smooth(1.05, 1.36, th);
@@ -1060,9 +1146,7 @@ function buildBody(S = SEXES.m, realBody = null) {
   if (bodyG) { bust.remove(bodyG); bodyG.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
   bodyG = new THREE.Group(); bust.add(bodyG);
   if (realBody) { // scanned torso: only the BlemInk chain, draped on the model's own clothes (guide collar is invisible)
-    const cg = new THREE.TorusGeometry(0.47, 0.032, 8, 32); cg.rotateX(Math.PI / 2);
-    const collar = new THREE.Mesh(cg); collar.visible = false; collar.position.set(0, -1.19, -0.05); collar.scale.set(S.neck.rx / 0.42, 1, S.neck.rz / 0.4); bodyG.add(collar);
-    realBody.raycast = THREE.Mesh.prototype.raycast; buildChain([realBody], collar, S.chain); realBody.raycast = () => {};
+    realBody.raycast = THREE.Mesh.prototype.raycast; buildChain([realBody], null, S.chain, chainPathReal(realBody, rig.face, S.chain)); realBody.raycast = () => {};
     return;
   }
   const shirtM = new THREE.MeshStandardMaterial({ color: SHIRT, roughness: 0.85 });
@@ -1118,14 +1202,55 @@ const logoReady = new SVGLoader().loadAsync('brand/blemink-chain.svg').then((d) 
   logoGeo = g; return g;
 }).catch((e) => console.warn('logo pendant', e));
 
+// scanned bodies: the chain rests on the base of the neck at the back/sides (under the collar) and hangs in a U onto
+// the chest at the front. Rays go outward from the neck's own axis, so the first surface hit is the skin (or the inside
+// of a collar/hood) the chain actually lies against; nothing outside it (hood, lapels) can catch it.
+function chainPathReal(body, faceMesh, k = 1) {
+  const K = 64, SWING = 0.08;
+  const dbl = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const tmp = [new THREE.Mesh(body.geometry, dbl), new THREE.Mesh(faceMesh.geometry, dbl)]; // rest pose, local (== bust) space
+  for (const m of tmp) m.updateMatrixWorld(true);
+  // neck axis from the skin itself: centroid of the neck ring just under the jaw
+  const fp = faceMesh.geometry.attributes.position; let ax = 0, az = 0, an = 0;
+  for (let i = 0; i < fp.count; i++) { const y = fp.getY(i); if (y < -0.95 && y > -1.1 && Math.abs(fp.getX(i)) < 0.5) { ax += fp.getX(i); az += fp.getZ(i); an++; } }
+  const cx = an ? ax / an : 0, cz = an ? az / an : -0.05;
+  const yBack = -1.02, yFront = -1.02 - 0.44 * k, rc = new THREE.Raycaster(); rc.far = 1.4;
+  const r = new Float32Array(K), ys = new Float32Array(K), nr = [];
+  for (let i = 0; i < K; i++) {
+    const a = (i / K) * Math.PI * 2, front = Math.pow(0.5 + 0.5 * Math.cos(a - SWING), 2); // already sliding down at the sides
+    const out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+    ys[i] = yBack + (yFront - yBack) * front;
+    rc.set(new THREE.Vector3(cx, ys[i], cz), out);
+    const hit = rc.intersectObjects(tmp, false)[0];
+    r[i] = hit ? hit.distance : NaN;
+    nr.push(hit ? hit.face.normal.clone() : out.clone());
+  }
+  // fill misses, drop spikes (a collar edge / strap caught by one ray), then smooth around the loop
+  for (let i = 0; i < K; i++) if (!(r[i] > 0)) { let l = i, h = i; while (!(r[(l + K) % K] > 0) && l > i - K) l--; while (!(r[h % K] > 0) && h < i + K) h++; r[i] = ((r[(l + K) % K] || 0.4) + (r[h % K] || 0.4)) / 2; }
+  let rr = Array.from(r);
+  rr = rr.map((v, i) => { const w = [-2, -1, 0, 1, 2].map((d) => rr[(i + d + K) % K]).sort((x, y) => x - y); return w[2]; });
+  // never wider than the base of the neck at the back/sides (a ray that slips past the neck would land on the shoulders)
+  rr = rr.map((v, i) => Math.min(v, 0.44 + 0.5 * Math.pow(0.5 + 0.5 * Math.cos((i / K) * Math.PI * 2 - SWING), 2)));
+  for (let p = 0; p < 4; p++) rr = rr.map((v, i) => (rr[(i - 1 + K) % K] + 2 * v + rr[(i + 1) % K]) / 4);
+  const ctrl = [], norms = [];
+  for (let i = 0; i < K; i++) {
+    const a = (i / K) * Math.PI * 2, out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+    // (0.034: link thickness + clearance, so it never sinks into the skin)
+    const n = nr[i].dot(out) < 0 ? nr[i].clone().negate() : nr[i].clone(); // facing out, away from the skin
+    ctrl.push(new THREE.Vector3(cx, ys[i], cz).addScaledVector(out, rr[i] + 0.034 * k)); norms.push(out.clone().lerp(n, 0.2).lerp(new THREE.Vector3(0, 1, 0), 0.65 * (1 - Math.pow(0.5 + 0.5 * Math.cos(a - SWING), 2))).normalize()); // radial on the chest, lying flat (facing up) over the shoulders: face normals of a scan are noisy and twist the links
+  }
+  dbl.dispose(); window.__dbg && (window.__dbg.chain = { r: Array.from(r), rr, cx, cz });
+  return { ctrl, norms, K };
+}
+
 // cuban link chain: drapes on the shirt/collar surface around the neck and down the chest
-function buildChain(surfaces, collar, k = 1) {
+function buildChain(surfaces, collar, k = 1, path = null) {
   const gold = new THREE.MeshPhysicalMaterial({ color: GOLD, metalness: 1, roughness: 0.16, clearcoat: 0.6, clearcoatRoughness: 0.12, envMapIntensity: 2.2 });
   bust.updateMatrixWorld(true);
-  const rc = new THREE.Raycaster(), ns = collar.scale.x;
-  const ctrl = [], norms = [];
-  const K = 64, cz = -0.05, SWING = 0.08, yTop = new THREE.Box3().setFromObject(collar).max.y;
-  for (let k = 0; k < K; k++) {
+  const rc = new THREE.Raycaster(), ns = collar ? collar.scale.x : 1;
+  const ctrl = path ? path.ctrl : [], norms = path ? path.norms : [];
+  const K = 64, cz = -0.05, SWING = 0.08, yTop = collar ? new THREE.Box3().setFromObject(collar).max.y : 0;
+  for (let k = 0; k < K && !path; k++) {
     // sides/back rest on the collar line; the front hangs down onto the chest (ray blends from straight down to horizontal)
     // the drape has swung off-centre: its lowest point sits on one side of the chest
     const a = (k / K) * Math.PI * 2, front = Math.pow(Math.max(0, Math.cos(a - SWING)), 1.5);
@@ -1148,7 +1273,8 @@ function buildChain(surfaces, collar, k = 1) {
   for (let i = 0; i < N; i++) {
     const u = i / N;
     const pos = curve.getPointAt(u); curve.getTangentAt(u, T);
-    const tt = curve.getUtoTmapping(u) * K, kk = Math.floor(tt) % K; up.copy(norms[kk]).lerp(norms[(kk + 1) % K], tt - Math.floor(tt)).normalize();
+    const tt = curve.getUtoTmapping(u) * K, kk = ((Math.floor(tt) % K) + K) % K;
+    up.copy(norms[kk]).lerp(norms[(kk + 1) % K], tt - Math.floor(tt)).normalize();
     S.crossVectors(T, up).normalize(); Nn.crossVectors(S, T).normalize();
     m.makeBasis(T, S, Nn); q.setFromRotationMatrix(m);
     tw.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (i % 2 ? 1 : -1) * 0.32); q.multiply(tw); // alternating twist = cuban look
@@ -1169,7 +1295,7 @@ function buildChain(surfaces, collar, k = 1) {
   rc.set(new THREE.Vector3(fp.x, fp.y - 0.1, 3).applyMatrix4(bust.matrixWorld), new THREE.Vector3(0, 0, -1));
   const mh = rc.intersectObjects(surfaces, false)[0];
   const mn = mh ? mh.face.normal.clone().transformDirection(mh.object.matrixWorld) : new THREE.Vector3(0, 0.3, 1).normalize();
-  medal.position.copy(mh ? bust.worldToLocal(mh.point.clone()) : fp.clone().setY(fp.y - 0.1)).addScaledVector(mn, 0.012);
+  medal.position.copy(mh ? bust.worldToLocal(mh.point.clone()) : fp.clone().setY(fp.y - 0.1)).addScaledVector(mn, path ? 0.03 : 0.012); // scanned chests curve: more clearance so the plate never sinks in
   medal.lookAt(bust.localToWorld(medal.position.clone().add(mn)));
   medal.rotateZ(-0.04); medal.scale.setScalar(0.75 * k);
 }
@@ -1429,7 +1555,9 @@ function spawnZits(n = 7) {
   const inv = face.matrixWorld.clone().invert();
   let tries = 0;
   while (zits.length < n && tries++ < 500) {
-    const x = rand(-0.62, 0.62), y = rand(-0.72, 0.55);
+    const x = rand(-0.56, 0.56), y = rand(-0.72, 0.4);
+    // never in or near the hairline/scalp: below the forehead hairline with a margin, temples and sideburns kept clear
+    if (y > 0.4 - 0.25 * Math.max(0, (Math.abs(x) - 0.3) / 0.26) || (Math.abs(x) > 0.5 && y > -0.2)) continue;
     const nearEye = Math.hypot(Math.abs(x) - 0.32, (y - 0.12) * 1.3) < 0.2;
     const nearNose = Math.abs(x) < 0.2 && y > -0.38 && y < 0.2;
     const nearMouth = Math.abs(x) < 0.32 && y < -0.38 && y > -0.75;
