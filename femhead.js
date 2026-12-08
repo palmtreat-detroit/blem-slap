@@ -6,7 +6,8 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
-const BASE = 'models/f022/';
+const BASE = 'models/f004/'; // Microsoft Rocketbox Female_Adult_04
+const OWN_HAIR = true; // her sculpted updo is kept (the old f022 afro was hidden and replaced in main.js)
 const NECK_CUT = 141.6; // source cm: keep everything above the collarbones
 
 function arkitName(n) {
@@ -91,7 +92,10 @@ export async function loadFemaleHead() {
         // near the ears only the really dark texels are hair (they form flaps that stick out once the volume is gone)
         // a stray skin-textured triangle floats behind the skull (it spiked the hair cap out): drop it
         if (hv.z < -0.45 && hv.y > -0.3) continue;
-        if (lum < 0.3 && !faceOval && (!ear || lum < 0.2)) parts.vol.push(t); else parts.skin.push(t);
+        // the nape's painted hairline lies on the neck surface: keep it as skin (dropping it left stair-step holes); main.js repaints it
+        const nape = hv.y < -0.25 && Math.hypot(hv.x, hv.z + 0.05) < 0.47;
+        // the source has no +x ear (the curls covered it): only a stray pink flap is left there, so drop it; the hair cap covers that side
+        if (!OWN_HAIR && lum < 0.3 && !faceOval && (!ear || lum < 0.2) && !nape) parts.vol.push(t); else parts.skin.push(t);
       }
     }
   }
@@ -142,7 +146,7 @@ export async function loadFemaleHead() {
 
   // the source's stray hair cards read as stringy black ribbons in this lighting: kept for reference, never shown
   const hair = new THREE.Mesh(build(parts.hair, false), new THREE.MeshStandardMaterial({ map: opaMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 }));
-  hair.visible = false; face.add(hair);
+  hair.visible = OWN_HAIR; face.add(hair);
 
   const mouth = new THREE.Mesh(build(parts.mouth, false), new THREE.MeshStandardMaterial({ map: headMap, roughness: 0.4 }));
   face.add(mouth);
@@ -177,6 +181,6 @@ export async function loadFemaleHead() {
   const eL = mkEye(parts.eyeL, cL), eR = mkEye(parts.eyeR, cR);
   eL.mesh.userData.side = 1; eR.mesh.userData.side = -1;
 
-  return { root, face, lashes, hair, mouth, vol, skinAvg, lipBox, eyeL: eL.grp, eyeR: eR.grp, eyeMeshes: [eL.mesh, eR.mesh], sideNeg: 'R', normalMap, headMap,
+  return { ownHair: OWN_HAIR, root, face, lashes, hair, mouth, vol, skinAvg, lipBox, eyeL: eL.grp, eyeR: eR.grp, eyeMeshes: [eL.mesh, eR.mesh], sideNeg: 'R', normalMap, headMap,
     counts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.length / 3])), morphCount: morphs.length };
 }

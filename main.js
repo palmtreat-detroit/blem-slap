@@ -4,7 +4,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { loadFemaleHead } from './femhead.js?v=26';
+import { loadFemaleHead } from './femhead.js?v=40';
 
 // Head model: three.js example "facecap" (ARKit 52-blendshape head). Placeholder until the real talent scan/model exists.
 const HEAD_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r176/examples/models/gltf/facecap.glb';
@@ -74,7 +74,7 @@ const hairU = {
   uStickM: { value: Array.from({ length: 24 }, () => new THREE.Matrix4()) },
   uStickI: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
   uZit: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uZitR: { value: 0.3 },
-  uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLidCol: { value: new THREE.Vector3(0.5, 0.3, 0.22) }, uLipAmt: { value: 0 },
+  uOwnHair: { value: 0 }, uStyle: { value: 0 }, uBlush: { value: 0 }, uReal: { value: 0 }, uLipBox: { value: new THREE.Vector4(0, -0.43, 0.215, 0.085) }, uStub: { value: 1 }, uBrowK: { value: 1 }, uLipCol: { value: new THREE.Color(0x5a1428) }, uLidCol: { value: new THREE.Vector3(0.5, 0.3, 0.22) }, uLipAmt: { value: 0 },
 };
 const MAX_STICK = 24;
 
@@ -82,7 +82,7 @@ const MAX_STICK = 24;
 const ZONE_GLSL = /* glsl */`
   varying vec3 vDir; varying vec3 vRest; varying vec3 vHead;
   uniform vec3 uHair; uniform float uHL, uHLBack, uSide, uCheekSide, uCheekFront;
-  uniform float uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal; uniform vec3 uLipCol, uLidCol; uniform vec4 uLipBox;
+  uniform float uOwnHair, uStyle, uStub, uBrowK, uLipAmt, uBlush, uReal; uniform vec3 uLipCol, uLidCol; uniform vec4 uLipBox;
   uniform sampler2D uAtlas; uniform sampler2D uTat; uniform sampler2D uTat2; uniform int uStickN; uniform mat4 uStickM[24]; uniform vec4 uStickI[24]; uniform vec4 uZit[12]; uniform float uZitR;
   float hsh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -221,6 +221,7 @@ function skinMaterial(map, color = SKIN_TINT) {
           float hair, hairLen, beard, beardLen, brow, lips;
           zones(hair, hairLen, beard, beardLen, brow, lips);
           // scanned head: lipstick only where the photo is actually lip (red), so it never bleeds past the lip line
+          float ownH = 0.0;
           #ifdef USE_MAP
           if (uReal > 0.5) { // her texture's eye openings are dark socket texels; a closing lid stretches over them -> repaint as lid skin
             vec2 eq = vec2((abs(vHead.x) - 0.23) / 0.15, (vHead.y - 0.12) / 0.085);
@@ -233,8 +234,15 @@ function skinMaterial(map, color = SKIN_TINT) {
             float texHair = smoothstep(0.1, 0.05, lm) * (1.0 - faceOv) * (1.0 - step(0.12, sock)) * (1.0 - hair);
             // nape / in front of the ears the scan's painted hairline is cut per-triangle into dark stair-steps: repaint it as skin too (not the ear itself)
             float earQ = length(vec3((abs(vHead.x) - 0.66) / 0.12, (vHead.y + 0.06) / 0.26, (vHead.z + 0.08) / 0.12));
-            texHair = max(texHair, smoothstep(0.3, 0.12, lm) * (1.0 - faceOv) * smoothstep(0.9, 1.2, earQ) * (1.0 - hair));
+            float fillZ = max(1.0 - smoothstep(1.45, 1.6, atan(abs(vHead.x), vHead.z + 0.02)), 1.0 - smoothstep(-0.5, -0.38, vHead.y)); // where the hair cap's fill layer is skin too
+            texHair = max(texHair, smoothstep(0.3, 0.12, lm) * (1.0 - faceOv) * smoothstep(0.9, 1.2, earQ) * (1.0 - hair) * fillZ);
+            texHair *= 1.0 - uOwnHair;
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(0.002)) * uLidCol * 1.25, texHair);
+            // her own sculpted hair: blonde/dark-root texels outside the face keep the photo's colour (no skin-tone tint)
+            vec3 sc = sampledDiffuseColor.rgb;
+            float blond = smoothstep(0.78, 0.86, sc.g / max(sc.r, 0.002)) + smoothstep(0.06, 0.02, lm);
+            ownH = uOwnHair * clamp(blond, 0.0, 1.0) * (1.0 - faceOv) * smoothstep(1.0, 1.25, earQ) * smoothstep(-0.55, -0.4, vHead.y);
+            diffuseColor.rgb = mix(diffuseColor.rgb, sc * 0.95, ownH);
           }
           lips *= mix(1.0, smoothstep(2.4, 4.2, sampledDiffuseColor.r / max(sampledDiffuseColor.g, 0.002)), uReal);
           #endif
@@ -265,9 +273,10 @@ function skinMaterial(map, color = SKIN_TINT) {
             scalp *= 0.7; // match the cap's tone so there's no grey band at the hairline
             hair = max(hair, smoothstep(0.43, 0.5, vHead.y + 0.03 * abs(vHead.x) + (vnoise(vec3(vHead.x * 220.0, vHead.y * 12.0, vHead.z * 220.0)) - 0.5) * 0.04) * 0.9);
           }
+          hair *= 1.0 - uOwnHair; // her own hair is in the texture: no painted scalp
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, hair * mix(0.8, 0.97, uStyle));
           diffuseColor.rgb = mix(diffuseColor.rgb, scalp, brow * 0.7);
-          hairAmt = hair; beardAmt = max(beard, brow);
+          hairAmt = max(hair, ownH); beardAmt = max(beard, brow);
           float tat = tatMask(); tatAmt = tat; // slightly bled, blue-black ink
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.02, 0.03), tat * 0.92);
           vec3 zc; float zm = zitMask(zc);
@@ -468,7 +477,7 @@ async function buildFemaleRig() {
   femRig = { root: F.root, face: f, M: f.morphTargetDictionary, eyeL: F.eyeL, eyeR: F.eyeR, eyeRest: { L: F.eyeL.rotation.clone(), R: F.eyeR.rotation.clone() },
     toHeadM: new THREE.Matrix4(), cranC: cC, radii: rad, headBox: box, sideNeg: F.sideNeg, eyeMeshes: F.eyeMeshes, real: true,
     hp: pos.array, skinAvg: F.skinAvg, lipAt: [lc.x + ls.x * 0.17, lb.min.y + ls.y * 0.3, lb.max.z], lip: new THREE.Vector4(lc.x, lc.y, ls.x * 0.5, ls.y * 0.5), parts: F };
-  femRig.hairG = buildFemaleHair(pos.array); f.add(femRig.hairG.group);
+  femRig.hairG = buildFemaleHair(pos.array); if (!F.ownHair) f.add(femRig.hairG.group);
   return femRig;
 }
 
@@ -495,14 +504,17 @@ function hairMaterial(isBun, under = false) {
         float az = atan(dot(q, U), dot(q, V)), pol = acos(clamp(dot(q, B), -1.0, 1.0));
         if (uUnder > 0.5) { // fill layer: the whole skull except the face, the ears and below the nape
           vec3 dq = normalize(vHP - uHC);
-          vec3 e = vec3((abs(vHP.x) - 0.62) / 0.17, (vHP.y + 0.06) / 0.28, (vHP.z + 0.06) / 0.17);
-          if ((dq.z > 0.3 && vEdge < -0.09) || (dq.z > -0.45 && vEdge < -0.2) || length(e) < 0.8 || vHP.y < -0.7) discard;
+          vec3 e = vec3((max(-vHP.x, 0.0) - 0.62) / 0.17, (vHP.y + 0.06) / 0.28, (vHP.z + 0.06) / 0.17);
+          if ((dq.z > 0.6 && vEdge < -0.09) || length(e) < 0.8 || vHP.y < -0.7) discard; // (sunk + skin-coloured below the hairline, so it can sit under the face edge)
           diffuseColor.rgb *= 0.6;
-          skinF = 1.0 - smoothstep(-0.03, 0.0, vEdge); // below her hairline it plugs holes in the scan: skin, not hair
+          // below her hairline, in front of the ears and down the nape, it plugs holes in the scan: skin, not hair (behind the ears it stays tucked hair)
+          float fr = 1.0 - smoothstep(1.45, 1.6, atan(abs(vHP.x), vHP.z + 0.02)), lo = 1.0 - smoothstep(-0.5, -0.38, vHP.y);
+          skinF = (1.0 - smoothstep(-0.03, 0.0, vEdge)) * max(fr, lo);
         }
         else if (uBun < 0.5) { // wispy hairline: individual strand tips break up the edge, thinning toward it
           float wisp = hn(vec2(az * 260.0, pol * 18.0)) * 0.7 + hn(vec2(az * 90.0, pol * 6.0)) * 0.3;
-          if (vEdge < 0.05 * wisp) discard;
+          float wa = mix(0.05, 0.01, smoothstep(-0.15, -0.35, vHP.y)); // the nape's edge runs down the neck: long wisps there read as a comb
+          if (vEdge < wa * wisp) discard;
           diffuseColor.rgb *= mix(1.25, 1.0, smoothstep(0.0, 0.06, vEdge)); // thinner = a touch lighter at the edge
         }
         // cap: strands run along meridians into the bun; bun: a coiled twist around its axis
@@ -541,10 +553,11 @@ function buildFemaleHair(hp) {
     p.copy(d).multiply(RAD).add(C); // ellipsoid point
     // her hairline, carried further down the nape so the cap tucks into the neck
     const th = Math.atan2(Math.abs(p.x), p.z + 0.02);
-    let hy = Math.min(hairHyF(th), 0.47 - 0.03 * Math.abs(p.x)) - 0.25 * smooth(1.8, 2.5, th);
+    let hy = Math.min(hairHyF(th), 0.47 - 0.03 * Math.abs(p.x)) - 0.1 * smooth(1.8, 2.5, th); // (further down, it grazed the neck in shards)
     // sides: carry the cap down around the ears (tucked-back hair) so the scan's gaps at temples/ears are covered
-    hy = Math.min(hy, hy + (0.02 - hy) * smooth(1.15, 1.45, th));
-    const eq = Math.hypot((Math.abs(p.x) - 0.62) / 0.17, (p.y + 0.06) / 0.28, (p.z + 0.06) / 0.17);
+    // (only from the ear back: in front of it the cap grazed the temple skin and broke into dark specks)
+    hy = Math.min(hy, hy + (0.02 - hy) * smooth(1.5, 1.75, th));
+    const eq = p.x > 0 ? 9 : Math.hypot((-p.x - 0.62) / 0.17, (p.y + 0.06) / 0.28, (p.z + 0.06) / 0.17); // her ear (-x only: the scan has none at +x)
     const dir = p.clone().sub(C), rE = dir.length(); dir.divideScalar(rE);
     const rS = SR[bin(dir)];
     // near the hairline sit just on the skin; further up, the fitted dome (+ a little volume)
@@ -557,7 +570,9 @@ function buildFemaleHair(hp) {
     keep[i] = edge[i] > -0.06 ? 1 : 0;
   }
   sg.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1));
-  const full = sg.clone(); full.computeVertexNormals(); // whole skull, for the fill layer
+  const full = sg.clone(); // whole skull, for the fill layer; below the hairline it is skin (plugs scan holes), so sink it under the skin
+  { const fp = full.attributes.position; for (let i = 0; i < fp.count; i++) { d.fromBufferAttribute(fp, i).sub(C); const k = 0.035 * smooth(0, -0.04, edge[i]); d.multiplyScalar(1 - k / d.length()).add(C); fp.setXYZ(i, d.x, d.y, d.z); } }
+  full.computeVertexNormals();
   const idx = sg.index.array, ni = [];
   for (let t = 0; t < idx.length; t += 3) if (edge[idx[t]] > -0.12 || edge[idx[t + 1]] > -0.12 || edge[idx[t + 2]] > -0.12) ni.push(idx[t], idx[t + 1], idx[t + 2]);
   sg.setIndex(ni); sg.computeVertexNormals();
@@ -565,6 +580,8 @@ function buildFemaleHair(hp) {
   cap.raycast = () => {};
   // slightly smaller copy under it, reaching further past the hairline: no see-through gaps between strands
   const underM = hairMaterial(false, true), under = new THREE.Mesh(full, underM);
+  // depth-biased back: where it grazes the neck it loses to the scan's own skin instead of slicing through it as slivers
+  underM.polygonOffset = true; underM.polygonOffsetFactor = 6; underM.polygonOffsetUnits = 6;
   const UK = 0.988; under.scale.setScalar(UK); under.position.copy(C).multiplyScalar(1 - UK); under.raycast = () => {};
   // 4) bun: high on the crown, a little back
   const B = new THREE.Vector3(0, Math.sin(1.3), -Math.cos(1.3)).normalize();
@@ -625,7 +642,7 @@ async function applyLook() {
   }
   setRig(cur.sex === 'f' && femRig ? femRig : maleRig);
   if (rig.real) return applyRealLook(T, S);
-  hairU.uReal.value = 0; hairU.uLipBox.value.set(0, -0.43, 0.215, 0.085);
+  hairU.uReal.value = 0; hairU.uOwnHair.value = 0; hairU.uLipBox.value.set(0, -0.43, 0.215, 0.085);
   const g = face.geometry;
   let c = geoCache.get(key);
   if (!c) {
@@ -667,7 +684,7 @@ function applyRealLook(T, S) {
   const hk = new THREE.Color().lerpColors(new THREE.Color(1, 1, 1), R.face.material.color, 0.45);
   for (const m of [R.parts.vol, R.parts.hair]) m.material.color.setScalar(0.9); // her curls keep their own colour whatever the skin tone
   R.parts.mouth.material.color.copy(hk);
-  hairU.uReal.value = 1; hairU.uLipBox.value.copy(R.lip);
+  hairU.uReal.value = 1; hairU.uLipBox.value.copy(R.lip); hairU.uOwnHair.value = R.parts.ownHair ? 1 : 0;
   hairU.uLidCol.value.set(...avg.map((c) => Math.pow(c, 2.2) * 0.8)); // lids: a touch darker than her cheeks
   hairU.uStyle.value = 1; hairU.uStub.value = 0; hairU.uBrowK.value = 0; hairU.uLipAmt.value = 0.55;
   hairU.uHair.value.set(cur.tone === 'light' ? 0x24160c : 0x120c08); // painted edges match the cap
