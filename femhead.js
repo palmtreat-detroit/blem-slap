@@ -112,9 +112,12 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {},
       if (isBody) {
         // her hoop earrings are modelled in the body atlas (plus crossed alpha cards in the hair atlas): both read as a doubled
         // ring, so they are dropped and main.js hangs one real hoop from each lobe
-        const ex = (WP[t * 3] + WP[(t + 1) * 3] + WP[(t + 2) * 3]) / 3, ey = (WP[t * 3 + 1] + WP[(t + 1) * 3 + 1] + WP[(t + 2) * 3 + 1]) / 3, ez = (WP[t * 3 + 2] + WP[(t + 1) * 3 + 2] + WP[(t + 2) * 3 + 2]) / 3;
-        toH(hv.set(ex, ey, ez));
-        if (Math.abs(hv.x) > 0.4 && hv.y > -0.75 && hv.y < 0.1 && hv.z > -0.35 && hv.z < 0.45) continue;
+        let hoop = true;
+        for (let j = 0; j < 3 && hoop; j++) {
+          toH(hv.fromArray(WP, (t + j) * 3));
+          hoop = Math.abs(hv.x) > 0.4 && hv.y > -0.75 && hv.y < 0.1 && hv.z > -0.35 && hv.z < 0.45;
+        }
+        if (hoop) continue;
         parts.body.push(t); continue;
       }
       const d = dom(t), cy = (WP[t * 3 + 1] + WP[(t + 1) * 3 + 1] + WP[(t + 2) * 3 + 1]) / 3, cz = (WP[t * 3 + 2] + WP[(t + 1) * 3 + 2] + WP[(t + 2) * 3 + 2]) / 3;
@@ -123,6 +126,7 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {},
         const nearEye = Math.min(Math.hypot(cx - cL.x, cy - cL.y), Math.hypot(cx - cR.x, cy - cR.y)) < eyeR0 && cz > mid.z - 2;
         // the earring ring in the atlas is a separate card near the ear lobe: drop it
         // her hoop earrings are crossed alpha cards hanging under the lobes (they read as a doubled ring): dropped, main.js adds one real hoop per ear
+        // only cards that sit wholly in the small box under the lobe go: a centroid test also caught big hair cards and holed the back of her head
         toH(hv.set(cx, cy, cz));
         if (Math.abs(hv.x) > 0.4 && hv.y < -0.05 && hv.y > -0.9 && hv.z > -0.35 && hv.z < 0.4) continue;
         if (nearEye) parts.lash.push(t); else if (Math.abs(cx) < 8.5 || cy > 156) parts.hair.push(t);
@@ -140,7 +144,8 @@ export async function loadFemaleHead(BASE = DEFAULT_BASE, onProgress = () => {},
         const ear = Math.abs(Math.abs(hv.x) - 0.66) < 0.14 && hv.y > -0.35 && hv.y < 0.25 && hv.z > -0.35 && hv.z < 0.25;
         // near the ears only the really dark texels are hair (they form flaps that stick out once the volume is gone)
         // a stray skin-textured triangle floats behind the skull (it spiked the hair cap out): drop it
-        if (hv.z < -0.45 && hv.y > -0.3) continue;
+        // (only for the old cap rigs: on a scan that keeps its own sculpted hair this is the back of the skull, and dropping it left a hole behind her bun)
+        if (!OWN_HAIR && hv.z < -0.45 && hv.y > -0.3) continue;
         // the nape's painted hairline lies on the neck surface: keep it as skin (dropping it left stair-step holes); main.js repaints it
         const nape = hv.y < -0.25 && Math.hypot(hv.x, hv.z + 0.05) < 0.47;
         // the source has no +x ear (the curls covered it): only a stray pink flap is left there, so drop it; the hair cap covers that side

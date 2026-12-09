@@ -118,6 +118,8 @@
   .sex .btn.on, .pk .btn.on { background:var(--ink); color:var(--pk,#fff); box-shadow:3px 3px 0 var(--pk2,var(--hot)); }
   .pk { gap:7px; } .pk .btn { font-size:16px; padding:4px 10px 3px 6px; background:#fff; display:flex; align-items:center; gap:5px; }
   .pk .btn img { width:30px; height:30px; object-fit:contain; pointer-events:none; }
+  /* the spade is solid black: a white die-cut edge (like the goth/trad stickers have) keeps it visible on the dark selected button */
+  .pk .btn[data-pack=street] img { filter:drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 2px 0 #fff) drop-shadow(0 -2px 0 #fff); }
   .looks .btn:hover:not(.on) { background:var(--sun); }
   .looks.wiggle { animation:wiggle .9s ease; }
   @keyframes wiggle { 15% { transform:rotate(-5deg) scale(1.05); } 30% { transform:rotate(2deg) scale(1.05); } 45% { transform:rotate(-4deg) scale(1.04); } 60% { transform:rotate(-1.5deg) scale(1); } }
@@ -364,6 +366,6 @@
   };
 })();
 </script>
-<script type="module" src="./main.js?v=107"></script>
+<script type="module" src="./main.js?v=114"></script>
 </body>
 </html>
