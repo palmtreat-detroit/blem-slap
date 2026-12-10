@@ -75,7 +75,7 @@ block. Nothing in the game changes.
    e.g. `SLAP15` at 15% off, limited to one use per customer. **The placeholder `SLAP15` does nothing until this code exists.**
 2. Put the same code in the section setting (or in `window.BLEM_CONFIG`, below).
 
-The coupon appears after `winsForCoupon` completed games (default 2; it counts in the visitor's browser).
+The coupon appears after `winsForCoupon` completed games (default 1; it counts in the visitor's browser).
 Its **SHOP PATCHES** button links to `shopUrl/discount/CODE?redirect=/collections/all`. Shopify's `/discount/CODE` link applies the code
 to the cart automatically, then redirects. It opens with `target="_top"`, so it leaves the iframe and opens on the storefront.
 

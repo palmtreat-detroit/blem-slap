@@ -199,7 +199,7 @@ const ZONE_GLSL = /* glsl */`
       if (abs(q.z) > 1.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) continue;
       vec2 cuv = clamp(uv, 0.004, 0.996);
       float col10 = mod(info.x, 10.0), row3 = floor(info.x / 10.0 + 0.01);
-      vec4 tc = textureGrad(uAtlas, vec2((col10 + cuv.x) / 10.0, 1.0 - (row3 + cuv.y) / 3.0), gx, gy);
+      vec4 tc = textureGrad(uAtlas, vec2((col10 + cuv.x) / 10.0, 1.0 - (row3 + 1.0 - cuv.y) / 3.0), gx, gy);
       float a = smoothstep(0.35, 0.65, tc.a);
       col = mix(col, tc.rgb * tc.rgb, a);
       m = max(m, a);
@@ -531,7 +531,7 @@ async function loadHead() {
   hairU.uAtlas.value = buildAtlas();
   hairU.uTat.value = buildTattoo('BlemInk');
   progress(0.02, 'LOADING THE ARTIST');
-  try { maleRig = await buildScanRig('models/m012/', (f) => progress(0.05 + f * 0.8, 'LOADING THE ARTIST'), { noOpacity: true, normalK: 0.28, lobe: [0.578, -0.215, 0.065], youth: 1, crop: true }); }
+  try { maleRig = await buildScanRig('models/m012/', (f) => progress(0.05 + f * 0.8, 'LOADING THE ARTIST'), { noOpacity: true, normalK: 0.28, lobe: [0.566, -0.197, 0.058], youth: 1, crop: true }); }
   catch (e) { console.error('male scan failed, using fallback head', e); await loadFacecap(); }
   rig = null; await applyLook();
   progress(0.9, 'WARMING UP THE INK');
@@ -799,7 +799,7 @@ function buildFemaleHair(hp, buzz = false, skull = null, crop = false) { // crop
     // (only from the ear back: in front of it the cap grazed the temple skin and broke into dark specks)
     hy = Math.min(hy, hy + (0.02 - hy) * smooth(1.5, 1.75, th));
     const eq = crop ? earCapsule(p) // his ears: tilted lobe-to-top capsule (an upright oval either left a bare ring or ran over the ear)
-      : p.x > 0 && !buzz ? 9 : Math.hypot((Math.abs(p.x) - 0.62) / 0.17, (p.y + 0.06) / 0.28, (p.z + 0.06) / 0.17); // her ear (-x only: the scan has none at +x)
+      : Math.hypot((Math.abs(p.x) - 0.62) / 0.17, (p.y + 0.06) / 0.28, (p.z + 0.06) / 0.17); // her ears (both sides: the f004 scan has two)
     const dir = p.clone().sub(C), rE = dir.length(); dir.divideScalar(rE);
     const rS = srAt(dir);
     // near the hairline sit just on the skin; further up, the fitted dome (+ a little volume)
@@ -999,7 +999,7 @@ function buildAccessories(S, T, hp) {
     if (S.ownHoops) continue;
     if (S.style > 0.5) { // big gold hoops
       // one hoop per ear, threaded through the lobe: the ring's top passes through the piercing
-      const R = 0.11, hoop = new THREE.Mesh(new THREE.TorusGeometry(R, 0.0085, 12, 64), S.lobe ? silver : gold);
+      const R = 0.11, hoop = new THREE.Mesh(new THREE.TorusGeometry(R, 0.0085, 12, 64), gold);
       hoop.rotation.set(0, Math.PI / 2, sd * 0.12); // hangs slightly out from the jaw
       if (S.lobe) hoop.position.set(sd * (S.lobe[0] + R * Math.sin(0.12) * 0.9), S.lobe[1] - R * Math.cos(0.12) + 0.01, S.lobe[2]);
       else hoop.position.set(sd * 0.64, -0.2 - 0.08, -0.07);
@@ -1046,7 +1046,7 @@ const hairHyB = (th) => { // buzz cut: low, straight line-up that overlaps the t
   hy += (0.3 - hy) * smooth(0.72, 0.86, th); // temple corner, then the sideburn runs straight down in front of the ear
   hy += (-0.06 - hy) * smooth(0.86, 1.0, th); // sideburn: down to the top of the tragus
   hy += (-0.3 - hy) * smooth(1.3, 1.5, th); // behind the ear the cut runs on down (a raised edge here read as a ledge over the ear)
-  hy += (-0.55 - hy) * smooth(1.8, 2.3, th);
+  hy += (-0.36 - hy) * smooth(1.8, 2.3, th); // nape: a clean taper at earlobe level (at -0.55 it ran down the neck as a tail)
   return hy;
 };
 const hairHyF = (th) => { // her hairline height around the head (must match the shader's female branch)
@@ -1588,6 +1588,11 @@ function sfxBoop() {
   o.type = 'sine'; o.frequency.setValueAtTime(900, t); o.frequency.exponentialRampToValueAtTime(300, t + 0.12);
   o.connect(g).connect(a.destination); env(g, t, 0.35, 0.14); o.start(t); o.stop(t + 0.16);
 }
+function sfxDoot(i = 0) {
+  if (muted) return; const a = ac(), t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+  o.type = 'square'; o.frequency.setValueAtTime(420 + i * 55, t); o.frequency.exponentialRampToValueAtTime(260 + i * 40, t + 0.07);
+  o.connect(g).connect(a.destination); env(g, t, 0.07, 0.09); o.start(t); o.stop(t + 0.1);
+}
 function sfxPop() {
   if (muted) return; const a = ac(), t = a.currentTime, o = a.createOscillator(), g = a.createGain();
   o.frequency.setValueAtTime(500, t); o.frequency.exponentialRampToValueAtTime(1800, t + 0.05);
@@ -1660,7 +1665,7 @@ function stickOn(hit, name) {
   // magnet: a patch dropped near a zit snaps onto it
   if (zits.length) {
     let best = null, bd = 0.17 / faceScale();
-    for (const z of zits) { const d = z.p.distanceTo(c); if (d < bd) { bd = d; best = z; } }
+    for (const z of zits) { if (z.on === false) continue; const d = z.p.distanceTo(c); if (d < bd) { bd = d; best = z; } }
     if (best) c = best.p.clone();
   }
   const nz = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).transformDirection(inv);
@@ -1677,10 +1682,17 @@ function stickOn(hit, name) {
     nz.x / depth, nz.y / depth, nz.z / depth, -nz.dot(c) / depth,
     0, 0, 0, 1);
   if (stickers.length >= MAX_STICK) stickers.shift();
-  stickers.push({ m, idx: PATCHES.indexOf(name), t: 0, c });
+  const st = { m, idx: PATCHES.indexOf(name), t: 0, c };
+  { // a patch whose centre lands on an eye covers it (in world units, against the eyeball meshes themselves)
+    const cw = c.clone().applyMatrix4(face.matrixWorld), ec = new THREE.Vector3();
+    for (const em of eyeTargets) { if (!em.geometry.boundingSphere) em.geometry.computeBoundingSphere();
+      ec.copy(em.geometry.boundingSphere.center).applyMatrix4(em.matrixWorld);
+      if (cw.distanceTo(ec) < size * faceScale() * 0.42) st.eye = em.userData.side; }
+  }
+  stickers.push(st);
   syncStickers();
   let covered = 0;
-  for (const z of [...zits]) if (z.p.distanceTo(c) < size * 0.45 + 0.02 / faceScale()) { removeZit(z); covered++; }
+  for (const z of [...zits]) if (z.on !== false && z.p.distanceTo(c) < size * 0.45 + 0.02 / faceScale()) { removeZit(z); covered++; }
   return covered;
 }
 window.__dbg = { EYE_U, hold: null, stickers, hairU, camera, scene, head, bust, renderer, get face() { return face; }, get braidG() { return braidG; } };
@@ -1700,7 +1712,7 @@ function peelAll() { stickers.length = 0; syncStickers(); updateBars(); }
 const zits = [];
 let zitMode = false;
 const zitHud = document.getElementById('zitHud');
-const setZitN = () => { const el = document.getElementById('zitN'); if (el) el.textContent = zits.length; };
+const setZitN = () => { const el = document.getElementById('zitN'); if (el) el.textContent = zits.filter((z) => z.on !== false).length; };
 function spawnZits(n = 7) {
   clearZits();
   hairU.uZitR.value = 0.04 / faceScale();
@@ -1717,12 +1729,20 @@ function spawnZits(n = 7) {
     const h = onHead(x, y); if (!h) continue;
     const p = head.localToWorld(h.p.clone()).applyMatrix4(inv);
     if (zits.some((z) => z.p.distanceTo(p) < 0.2 / faceScale())) continue;
-    zits.push({ p, ph: Math.random() * 6 });
+    zits.push({ p, ph: Math.random() * 6, on: false });
   }
-  syncZits(); zitHud.style.display = 'block'; setZitN();
+  zitHud.style.display = 'block';
+  // pop them on one at a time, quick ("doot, doot"); the count ticks up with them
+  const batch = zits.slice(); clearTimeout(zitPopT);
+  const next = (i) => { const z = batch[i]; if (!z) { zitPopT = 0; return; }
+    if (zits.includes(z)) { z.on = true; syncZits(); setZitN(); sfxDoot(i); }
+    zitPopT = setTimeout(() => next(i + 1), 150); };
+  syncZits(); setZitN(); zitPopT = setTimeout(() => next(0), 120);
+  return new Promise((res) => setTimeout(res, 120 + batch.length * 150));
 }
+let zitPopT = 0;
 function syncZits() {
-  hairU.uZit.value.forEach((v, i) => { const z = zits[i]; if (z) v.set(z.p.x, z.p.y, z.p.z, 1); else v.set(0, 0, 0, 0); });
+  hairU.uZit.value.forEach((v, i) => { const z = zits[i]; if (z && z.on !== false) v.set(z.p.x, z.p.y, z.p.z, 1); else v.set(0, 0, 0, 0); });
 }
 function removeZit(z) { zits.splice(zits.indexOf(z), 1); syncZits(); setZitN(); }
 function clearZits() { for (const z of [...zits]) removeZit(z); }
@@ -1787,16 +1807,20 @@ document.addEventListener('pointerup', (e) => {
     const skinHit = pick(e.clientX, e.clientY, skinTargets);
     const hit = eyeHit && (!skinHit || eyeHit.distance < skinHit.distance + 0.02) ? null : skinHit;
     if (eyeHit && !hit) {
-      // poked right in the eye — no sticker, big reaction
-      react(toHeadLocal(eyeHit.point), 1.4, eyeHit.object.userData.side);
+      // slapped right over the eye: the patch sticks to the lid and that eye stays shut while it's on
+      const side = eyeHit.object.userData.side;
+      stickOn({ point: eyeHit.point, face: { normal: new THREE.Vector3(0, 0, 1) }, object: face }, d.name);
+      stickers[stickers.length - 1].eye = side;
+      react(toHeadLocal(eyeHit.point), 1.4, side);
       sfxSlap(1.2); burst(e.clientX, e.clientY, ['MY EYE!', 'OOF!', 'AYY!'][(Math.random() * 3) | 0], '#ff3da8');
-      flyBack(d);
+      ghost.style.display = 'none'; d.el.classList.remove('picked'); hint.style.opacity = 0; updateBars();
+      if (!zitMode && stickers.filter((x) => x.peel === undefined).length >= GOAL) celebrate();
     } else if (hit) {
       const covered = stickOn(hit, d.name);
       react(toHeadLocal(hit.point), 1);
       sfxSlap(); burst(e.clientX, e.clientY, WORDS[(Math.random() * WORDS.length) | 0]);
       if (covered) { setTimeout(sfxPop, 90); }
-      if (zitMode && covered && zits.length === 0) { zitHud.innerHTML = 'ALL CLEAR ✦'; celebrate(); }
+      if (zitMode && covered && zits.length === 0 && !zitPopT) { zitHud.innerHTML = 'ALL CLEAR ✦'; celebrate(); }
       else if (!zitMode && stickers.filter((x) => x.peel === undefined).length >= GOAL) celebrate();
       ghost.style.display = 'none'; d.el.classList.remove('picked');
       hint.style.opacity = 0; updateBars();
@@ -1842,7 +1866,7 @@ function celebrate() {
     stickers.forEach((st, i) => setTimeout(() => { st.peel = 0; if (i % 2 === 0) sfxPop(); }, i * 110));
     setTimeout(() => {
       celebrating = false; updateBars(); hint.style.opacity = 1;
-      window.BlemReward?.win(); // coupon after the 2nd completed game (index.html)
+      window.BlemReward?.win(); // coupon after the 1st completed round (index.html)
       setTimeout(() => showNudge('NICE! NOW TRY'), 500); // keep them mixing it up
       if (zitMode) { spawnZits(); zitHud.innerHTML = 'ZITS LEFT: <b id="zitN">' + zits.length + '</b>'; }
     }, stickers.length * 110 + 600);
@@ -2055,7 +2079,8 @@ function tick() {
       const s = Math.min(1, e.squint);
       const k = e.side < 0 ? SIDE_NEG : (SIDE_NEG === 'L' ? 'R' : 'L');
       const wk = e.side === winkSide ? w : 0;
-      const close = Math.max(b, s * 0.95, wk, (0.14 - F * 0.04) - worry * 0.14);
+      const patched = stickers.some((x) => x.eye === e.side && x.peel === undefined) ? 1 : 0; // a patch over this eye keeps it shut
+      const close = Math.max(b, s * 0.95, wk, patched, (0.14 - F * 0.04) - worry * 0.14);
       morph('eyeBlink_' + k, close);
       if (rig?.real) (e.side > 0 ? eyeL : eyeR).visible = close < 0.8; // her eyeball cap pokes through the shut scanned lids
       const wSide = e.side === winkSide ? 1 : 0, wOther = 1 - wSide;
@@ -2102,5 +2127,15 @@ function tick() {
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
-loadHead().then(() => { document.body.classList.add('ready'); }).catch((e) => { console.error(e); });
+loadHead().then(() => { document.body.classList.add('ready'); intro(); }).catch((e) => { console.error(e); });
+// intro: once the face is up, the zits pop on one by one, then a prompt hands over to the player (BLEM MODE is the default game)
+async function intro() {
+  await new Promise((r) => setTimeout(r, 700));
+  zitMode = true; document.getElementById('zitBtn').classList.add('on');
+  zitHud.innerHTML = 'ZITS LEFT: <b id="zitN">0</b>';
+  await spawnZits();
+  const el = document.getElementById('intro'), name = document.querySelector('.plate .name')?.textContent || 'THE ARTIST';
+  el.querySelector('.stamp').innerHTML = 'HELP <em>' + name + '</em><br>CLEAR ' + (cur.sex === 'f' ? 'HER' : 'HIS') + ' SKIN!';
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); sfxBoop();
+}
 tick();

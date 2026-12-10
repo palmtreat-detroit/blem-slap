@@ -159,6 +159,12 @@
   }
   .stats { grid-template-columns:auto 1fr auto; }
   .stats b { font-family:Bangers; font-weight:normal; color:var(--sun); font-size:13px; letter-spacing:1px; }
+  #intro { position:fixed; inset:0; z-index:30; display:grid; place-items:center; pointer-events:none; opacity:0; }
+  #intro.show { animation:winIn 2.6s ease forwards; }
+  #intro .stamp { font-family:Bangers; text-align:center; line-height:.95; font-size:clamp(28px,5vw,62px); letter-spacing:3px; color:#fff;
+    -webkit-text-stroke:3px var(--ink); text-shadow:5px 5px 0 var(--ink), 9px 9px 0 var(--hot); transform:rotate(-4deg);
+    background:radial-gradient(closest-side, rgba(13,10,18,.55), transparent); padding:40px 60px; }
+  #intro .stamp em { font-style:normal; color:var(--sun); }
   #win { position:fixed; inset:0; z-index:30; display:grid; place-items:center; pointer-events:none; opacity:0; }
   #win.show { animation:winIn 2.9s ease forwards; }
   #win .stamp { font-family:Bangers; text-align:center; line-height:.92; font-size:clamp(34px,6.2vw,78px); letter-spacing:3px; color:#fff;
@@ -271,6 +277,7 @@
   <div class="name">THE PLACEHOLDER</div>
   <div class="stats"><span>PATCHED</span><div class="bar"><i id="patchBar" style="width:3%"></i></div><b id="patchN">0/10</b></div>
 </div>
+<div id="intro"><div class="stamp"></div></div>
 <div id="win"><div class="stamp">BLEMISHES<br>SUCCESSFULLY<br><em>INKED</em></div></div>
 
 <div class="credit">Concept demo · heads: Microsoft Rocketbox (MIT)</div>
@@ -299,7 +306,7 @@
 <script>
 /* Shopify embed config: a theme section can set window.BLEM_CONFIG before this script (see SHOPIFY.md). */
 (() => {
-  const C = Object.assign({ couponCode: 'SLAP15', couponText: '15% OFF', winsForCoupon: 2,
+  const C = Object.assign({ couponCode: 'SLAP15', couponText: '15% OFF', winsForCoupon: 1,
     shopUrl: 'https://blemink.com', redirect: '/collections/all', fine: 'One use per customer. Exclusions may apply.' }, window.BLEM_CONFIG || {});
   // iframe embeds can't set window.BLEM_CONFIG: same keys as URL params (?couponCode=X&couponText=...&winsForCoupon=2)
   const q = new URLSearchParams(location.search);
@@ -366,6 +373,6 @@
   };
 })();
 </script>
-<script type="module" src="./main.js?v=114"></script>
+<script type="module" src="./main.js?v=119"></script>
 </body>
 </html>
