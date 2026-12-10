@@ -33,7 +33,7 @@ Create `sections/blem-slap.liquid` in the theme (*Online Store → Themes → Ed
 ```liquid
 <div class="blem-slap" style="position:relative;width:100%;aspect-ratio:{{ section.settings.ratio }};max-height:90vh;">
   <iframe
-    src="{{ section.settings.url }}?couponCode={{ section.settings.code | url_encode }}&couponText={{ section.settings.text | url_encode }}&shopUrl={{ shop.url | url_encode }}"
+    src="{{ section.settings.url }}?couponCode={{ section.settings.code | url_encode }}&couponText={{ section.settings.text | url_encode }}&shopUrl={{ shop.url | url_encode }}&boothUrl={{ section.settings.booth | url_encode }}"
     title="BlemInk Slap"
     loading="lazy"
     allow="clipboard-write; autoplay"
@@ -53,8 +53,9 @@ Create `sections/blem-slap.liquid` in the theme (*Online Store → Themes → Ed
   "name": "BlemInk Slap",
   "settings": [
     { "type": "url",  "id": "url",   "label": "Game URL", "default": "https://palmtreat-detroit.github.io/blem-slap/" },
-    { "type": "text", "id": "code",  "label": "Discount code", "default": "SLAP15" },
-    { "type": "text", "id": "text",  "label": "Discount label", "default": "15% OFF" },
+    { "type": "text", "id": "code",  "label": "Discount code", "default": "SLAP10" },
+    { "type": "text", "id": "text",  "label": "Discount label", "default": "10% OFF" },
+    { "type": "url",  "id": "booth", "label": "AR Patch Booth page (optional)" },
     { "type": "select", "id": "ratio", "label": "Shape", "default": "4/3",
       "options": [ { "value": "4/3", "label": "Landscape" }, { "value": "3/4", "label": "Portrait (mobile-first)" }, { "value": "1/1", "label": "Square" } ] }
   ],
@@ -72,7 +73,7 @@ block. Nothing in the game changes.
 ## 3. The discount code
 
 1. In Shopify admin, go to *Discounts → Create discount → Amount off products/order*. Create the code you'll show,
-   e.g. `SLAP15` at 15% off, limited to one use per customer. **The placeholder `SLAP15` does nothing until this code exists.**
+   e.g. `SLAP10` at 10% off, limited to one use per customer. **The placeholder `SLAP10` does nothing until this code exists.**
 2. Put the same code in the section setting (or in `window.BLEM_CONFIG`, below).
 
 The coupon appears after `winsForCoupon` completed games (default 1; it counts in the visitor's browser).
@@ -85,17 +86,19 @@ All keys are optional:
 
 | key | default | |
 |---|---|---|
-| `couponCode` | `SLAP15` | must exist in Shopify Discounts |
-| `couponText` | `15% OFF` | big text on the coupon card |
-| `winsForCoupon` | `2` | completed games before the coupon shows |
+| `couponCode` | `SLAP10` | must exist in Shopify Discounts |
+| `couponText` | `10% OFF` | big text on the coupon card |
+| `winsForCoupon` | `1` | completed games before the coupon shows |
+| `boothUrl` | *(empty)* | link to the AR Patch Booth; when set, the coupon card plugs it |
+| `boothText` | `20% OFF` | the booth's bigger discount, shown in that plug |
 | `shopUrl` | `https://blemink.com` | base for the `/discount/CODE` link |
 | `redirect` | `/collections/all` | where the discount link lands |
 | `fine` | `One use per customer. Exclusions may apply.` | small print |
 
-* **Iframe embed:** pass them as URL parameters, e.g. `index.html?couponCode=SLAP15&winsForCoupon=2`.
+* **Iframe embed:** pass them as URL parameters, e.g. `index.html?couponCode=SLAP10&winsForCoupon=1`.
 * **Same-page embed** (the files served from your own domain and included directly): set them before the game script runs:
   ```html
-  <script>window.BLEM_CONFIG = { couponCode: 'SLAP15', couponText: '15% OFF', shopUrl: 'https://blemink.com' };</script>
+  <script>window.BLEM_CONFIG = { couponCode: 'SLAP10', couponText: '10% OFF', shopUrl: 'https://blemink.com' };</script>
   ```
 
 ## 5. Analytics events

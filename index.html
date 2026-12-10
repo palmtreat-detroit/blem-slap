@@ -207,7 +207,7 @@
   .lzit.pop { animation:zout .25s ease-in forwards; pointer-events:none; }
   @keyframes zout { to { transform:scale(1.8); opacity:0; } }
 
-  /* --- reward: coupon after 2 completed games --- */
+  /* --- reward: coupon after 1 completed round --- */
   #reward { position:fixed; inset:0; z-index:50; display:none; place-items:center; background:rgba(13,10,18,.6); padding:16px; }
   #reward.show { display:grid; animation:fadeIn .3s ease; }
   @keyframes fadeIn { from { opacity:0; } }
@@ -221,6 +221,9 @@
   #reward .row { display:flex; gap:10px; justify-content:center; margin-top:16px; flex-wrap:wrap; }
   #reward a.btn { text-decoration:none; }
   #reward .x { position:absolute; top:10px; right:14px; background:none; border:0; font:28px/1 Bangers; color:var(--ink); cursor:pointer; z-index:1; }
+  #reward .booth { display:block; margin-top:14px; padding:10px 12px; border:3px solid var(--ink); border-radius:12px; background:var(--hot); color:#fff;
+    font:16px/1.2 Bangers; letter-spacing:1.5px; text-decoration:none; transform:rotate(-1.5deg); box-shadow:4px 4px 0 var(--ink); }
+  #reward .booth b { font-weight:normal; color:var(--sun); }
   #reward small { display:block; margin-top:12px; font:11px system-ui,sans-serif; opacity:.6; }
 </style>
 <script type="importmap">
@@ -300,13 +303,16 @@
       <a class="btn" id="rwShop" href="#" target="_top">SHOP PATCHES</a>
       <button class="btn" id="rwMore">TRY A NEW LOOK</button>
     </div>
+    <a class="booth" id="rwBooth" href="#" target="_top" hidden>WANT <b id="rwBoothT">20% OFF</b>? PATCH YOUR OWN FACE IN THE AR BOOTH →</a>
     <small id="rwFine"></small>
   </div>
 </div>
 <script>
 /* Shopify embed config: a theme section can set window.BLEM_CONFIG before this script (see SHOPIFY.md). */
 (() => {
-  const C = Object.assign({ couponCode: 'SLAP15', couponText: '15% OFF', winsForCoupon: 1,
+  const C = Object.assign({ couponCode: 'SLAP10', couponText: '10% OFF', winsForCoupon: 1,
+    // the AR Patch Booth gives the bigger discount; the slap game's coupon plugs it (hidden while boothUrl is empty)
+    boothUrl: '', boothText: '20% OFF',
     shopUrl: 'https://blemink.com', redirect: '/collections/all', fine: 'One use per customer. Exclusions may apply.' }, window.BLEM_CONFIG || {});
   // iframe embeds can't set window.BLEM_CONFIG: same keys as URL params (?couponCode=X&couponText=...&winsForCoupon=2)
   const q = new URLSearchParams(location.search);
@@ -357,6 +363,7 @@
   codeEl.textContent = C.couponCode;
   document.getElementById('rwT').innerHTML = C.winsForCoupon + ' FACE' + (C.winsForCoupon === 1 ? '' : 'S') + ' INKED.<br>YOU EARNED THIS.';
   document.getElementById('rwFine').textContent = C.fine;
+  if (C.boothUrl) { const b = document.getElementById('rwBooth'); b.hidden = false; b.href = C.boothUrl; document.getElementById('rwBoothT').textContent = C.boothText; }
   document.getElementById('rwShop').href = C.shopUrl.replace(/\/$/, '') + '/discount/' + encodeURIComponent(C.couponCode) + '?redirect=' + encodeURIComponent(C.redirect);
   const close = () => rw.classList.remove('show');
   document.getElementById('rwX').onclick = close; document.getElementById('rwMore').onclick = close;
@@ -373,6 +380,6 @@
   };
 })();
 </script>
-<script type="module" src="./main.js?v=119"></script>
+<script type="module" src="./main.js?v=120"></script>
 </body>
 </html>
