@@ -139,8 +139,8 @@ const ZONE_GLSL = /* glsl */`
   float tatMask(){
     vec3 h = vHead;
     // sits just above the brow on the viewer's left, following its arch
-    float cx = -0.2, W = 0.5, y0 = 0.3, H = 0.166; // (canvas is ~3:1)
-    float yy = h.y + 0.55 * (h.x - cx) * (h.x - cx);
+    float cx = -0.2, W = 0.46, y0 = 0.285, H = 0.208; // brand/tattoo-blemink.png is ~2.2:1 and already arched
+    float yy = h.y + 0.25 * (h.x - cx) * (h.x - cx);
     vec2 uv = vec2((h.x - cx + W * 0.5) / W, (yy - y0) / H);
     float m = 0.0;
     if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) m = texture2D(uTat, uv).a * smoothstep(0.45, 0.6, h.z);
@@ -532,7 +532,7 @@ const MALE_SKULL = { C: new THREE.Vector3(0, 0.16, 0.1), R: new THREE.Vector3(0.
 const progress = (f, label) => dispatchEvent(new CustomEvent('blem:progress', { detail: { f, label } }));
 async function loadHead() {
   hairU.uAtlas.value = buildAtlas();
-  hairU.uTat.value = buildTattoo('BlemInk');
+  hairU.uTat.value = buildTattoo();
   progress(0.02, 'LOADING THE ARTIST');
   try { maleRig = await buildScanRig('models/m012/', (f) => progress(0.05 + f * 0.8, 'LOADING THE ARTIST'), { noOpacity: true, normalK: 0.28, lobe: [0.566, -0.197, 0.058], youth: 1, crop: true }); }
   catch (e) { console.error('male scan failed, using fallback head', e); await loadFacecap(); }
@@ -1240,7 +1240,13 @@ function buildFaceMarks(sex = 'm', real = false) {
   const tex = new THREE.CanvasTexture(c); tex.anisotropy = 8; return tex;
 }
 
-function buildTattoo(text) {
+function buildTattoo() {
+  // the user's chosen hand-inked BlemInk script (option 4), lifted off its sketch sheet; alpha = ink
+  const tex = new THREE.TextureLoader().load('brand/tattoo-blemink.png?v=1');
+  tex.anisotropy = 8;
+  return tex;
+}
+function buildTattooOldEnglish(text) {
   // rapper-style face script: heavy blackletter, flourished capital, a hairline swash with curled ends and little sparkles
   const c = document.createElement('canvas'); c.width = 1024; c.height = 340;
   const tex = new THREE.CanvasTexture(c); tex.anisotropy = 8;
