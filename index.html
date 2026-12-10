@@ -311,8 +311,8 @@
 /* Shopify embed config: a theme section can set window.BLEM_CONFIG before this script (see SHOPIFY.md). */
 (() => {
   const C = Object.assign({ couponCode: 'SLAP10', couponText: '10% OFF', winsForCoupon: 1,
-    // the AR Patch Booth gives the bigger discount; the slap game's coupon plugs it (hidden while boothUrl is empty)
-    boothUrl: '', boothText: '20% OFF',
+    // the AR Patch Booth gives the bigger discount; the slap game's coupon plugs it (set boothUrl to '' to hide the plug)
+    boothUrl: 'booth.html', boothText: '20% OFF',
     shopUrl: 'https://blemink.com', redirect: '/collections/all', fine: 'One use per customer. Exclusions may apply.' }, window.BLEM_CONFIG || {});
   // iframe embeds can't set window.BLEM_CONFIG: same keys as URL params (?couponCode=X&couponText=...&winsForCoupon=2)
   const q = new URLSearchParams(location.search);

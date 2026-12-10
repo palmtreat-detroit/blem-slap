@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>BlemInk AR Patch Booth</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="preconnect" href="https://storage.googleapis.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&display=swap" rel="stylesheet" />
+<style>
+  :root { --ink:#0d0a12; --hot:#ff3da8; --sun:#ffc531; --cyan:#3fe0ff; --pk:#c6f000; --pk2:#0099ff; --dock:0px; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#1a0b24; color:#fff; font-family:Anton, Impact, sans-serif; user-select:none; -webkit-user-select:none; touch-action:none; }
+  #bg { position:fixed; inset:0; overflow:hidden;
+    background:
+      radial-gradient(ellipse 60% 55% at 50% 46%, rgba(255,220,150,.55), transparent 70%),
+      linear-gradient(180deg, #2b0f45 0%, #7a1f6b 38%, #ff5a5f 68%, #ffb347 100%); }
+  #bg::before { content:""; position:absolute; inset:-50%; background:
+      repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,.07) 0 6deg, transparent 6deg 18deg);
+      animation:spin 90s linear infinite; }
+  #bg::after { content:""; position:absolute; inset:0;
+      background-image:radial-gradient(rgba(13,10,18,.32) 1.3px, transparent 1.6px); background-size:9px 9px;
+      -webkit-mask-image:linear-gradient(180deg, transparent 30%, #000 100%); mask-image:linear-gradient(180deg, transparent 30%, #000 100%); }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #spat { position:absolute; inset:0; width:100%; height:100%; z-index:1; opacity:.42; transition:opacity .35s;
+    -webkit-mask-image:radial-gradient(ellipse 34% 40% at 50% 47%, transparent 35%, #000 100%); mask-image:radial-gradient(ellipse 34% 40% at 50% 47%, transparent 35%, #000 100%); }
+  #spat.swap { opacity:0; }
+  canvas#stage { position:fixed; inset:0; width:100%; height:100%; display:block; z-index:2; }
+
+  header { position:fixed; top:12px; left:0; right:0; text-align:center; pointer-events:none; z-index:3; }
+  .logo { display:inline-flex; align-items:flex-end; gap:clamp(4px,.8vw,10px); transform:rotate(-3deg); }
+  .logo img { height:clamp(36px,6vw,72px); width:auto; display:block;
+    filter:drop-shadow(3px 3px 0 var(--ink)) drop-shadow(3px 3px 0 var(--hot)); }
+  .logo span { font-family:Bangers, Impact; font-size:clamp(24px,4.2vw,50px); letter-spacing:3px; line-height:.8; color:var(--sun);
+    -webkit-text-stroke:2px var(--ink); text-shadow:3px 3px 0 var(--ink), 6px 6px 0 var(--hot); margin-bottom:clamp(2px,.4vw,6px); }
+
+  .btn { font-family:Bangers; font-size:17px; letter-spacing:1.5px; color:var(--ink); background:var(--sun); border:3px solid var(--ink);
+    box-shadow:3px 3px 0 var(--ink); padding:6px 12px 4px; cursor:pointer; border-radius:8px; }
+  .btn:active { transform:translate(3px,3px); box-shadow:none; }
+  .btn[disabled] { opacity:.45; cursor:not-allowed; transform:none; }
+  .btn.big { font-size:26px; padding:10px 22px 7px; box-shadow:5px 5px 0 var(--ink); border-radius:12px; }
+  .btn.hot { background:var(--hot); color:#fff; }
+
+  /* --- start screen --- */
+  #start { position:fixed; inset:0; z-index:40; display:grid; place-items:center; padding:16px; text-align:center; transition:opacity .4s ease, transform .4s ease; touch-action:manipulation; }
+  #start.gone { opacity:0; transform:scale(1.1); pointer-events:none; }
+  #start .card { max-width:460px; }
+  #start .logo { animation:wob 1.6s ease-in-out infinite; }
+  #start .logo img { height:clamp(54px,10vw,96px); }
+  #start .logo span { font-size:clamp(30px,6vw,60px); }
+  @keyframes wob { 50% { transform:rotate(2deg) scale(1.04); } }
+  #start h1 { margin:18px 0 6px; font-family:Bangers; font-weight:normal; letter-spacing:3px; font-size:clamp(34px,8vw,64px); line-height:.9; color:#fff;
+    -webkit-text-stroke:2px var(--ink); text-shadow:4px 4px 0 var(--ink), 8px 8px 0 var(--hot); transform:rotate(-2deg); }
+  #start .pitch { font-family:Bangers; letter-spacing:2px; font-size:clamp(16px,3.6vw,22px); color:var(--sun); text-shadow:2px 2px 0 var(--ink); margin:12px 0 20px; }
+  #start .pitch b { white-space:nowrap; font-weight:normal; color:#fff; background:var(--hot); padding:0 6px; border:2px solid var(--ink); border-radius:6px; }
+  #start .alt { display:block; margin:16px auto 0; background:none; border:0; color:#fff; font:600 14px system-ui,sans-serif; text-decoration:underline; cursor:pointer; }
+  .privacy { margin:14px auto 0; max-width:380px; font:12px/1.4 system-ui,sans-serif; color:rgba(255,255,255,.85); text-shadow:1px 1px 0 var(--ink); }
+  .privacy::before { content:'🔒 '; }
+  #msg { margin-top:12px; font:600 14px/1.35 system-ui,sans-serif; color:#fff; border-radius:10px; }
+  #msg:not(:empty) { padding:10px 12px; border:2px solid var(--sun); background:rgba(13,10,18,.7); }
+  #upload { display:none; }
+
+  /* --- booth UI --- */
+  .ui { transition:opacity .35s ease; }
+  body:not(.live) .ui, body.shooting .ui { opacity:0; pointer-events:none; }
+  .rail { position:fixed; top:50%; transform:translateY(-50%); z-index:4; display:flex; flex-direction:column; gap:6px;
+    padding:12px 9px; background:#fbf7ef; border:3px solid var(--ink); border-radius:18px; box-shadow:6px 6px 0 var(--ink); }
+  .rail::before { content:""; position:absolute; inset:6px; border:2px dashed var(--pk); border-radius:13px; pointer-events:none; }
+  #railL { left:18px; transform:translateY(-50%) rotate(-2deg); }
+  #railR { right:18px; transform:translateY(-50%) rotate(2deg); }
+  .patch { width:clamp(48px,7.4vh,66px); height:clamp(48px,7.4vh,66px); display:grid; place-items:center; cursor:grab; position:relative; transition:transform .15s; touch-action:none; }
+  .patch img { width:100%; height:100%; object-fit:contain; pointer-events:none; filter:drop-shadow(0 2px 0 rgba(0,0,0,.25)); }
+  .patch:hover { transform:scale(1.12) rotate(-6deg); }
+  .patch.picked { opacity:.25; }
+  #ghost { position:fixed; width:58px; height:58px; pointer-events:none; z-index:20; display:none;
+    filter:drop-shadow(6px 10px 0 rgba(13,10,18,.45)); transform:translate(-50%,-50%) rotate(-8deg) scale(1.15); }
+
+  .packs { position:fixed; top:14px; left:14px; z-index:5; display:flex; gap:7px; align-items:center; background:#fbf7ef; color:var(--ink);
+    border:3px solid var(--ink); border-radius:16px; box-shadow:5px 5px 0 var(--hot); padding:7px 9px; transform:rotate(-1.5deg); }
+  .packs .btn { font-size:16px; padding:4px 10px 3px 6px; background:#fff; display:flex; align-items:center; gap:5px; }
+  .packs .btn img { width:28px; height:28px; object-fit:contain; pointer-events:none; }
+  .packs .btn[data-pack=street] img { filter:drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 2px 0 #fff) drop-shadow(0 -2px 0 #fff); }
+  .packs .btn.on { background:var(--ink); color:var(--pk); box-shadow:3px 3px 0 var(--pk2); }
+  .tools { position:fixed; top:16px; right:16px; z-index:5; display:flex; gap:8px; }
+  #zitHud { position:fixed; z-index:5; left:50%; bottom:92px; transform:translateX(-50%); font-family:Bangers; font-size:18px; letter-spacing:2px;
+    background:#fff; color:var(--ink); border:3px solid var(--ink); padding:4px 12px 2px; box-shadow:3px 3px 0 var(--hot); border-radius:8px; white-space:nowrap; }
+  #snap { position:fixed; z-index:5; left:50%; bottom:22px; transform:translateX(-50%); white-space:nowrap; }
+  #snap.ready { animation:pulse 1s ease-in-out infinite; background:var(--hot); color:#fff; }
+  @keyframes pulse { 50% { transform:translateX(-50%) scale(1.08) rotate(-2deg); } }
+  #hint { position:fixed; z-index:5; left:50%; top:42%; transform:translate(-50%,-50%); text-align:center; pointer-events:none;
+    font-family:Bangers; letter-spacing:2px; font-size:24px; color:#fff; text-shadow:2px 2px 0 var(--ink); background:rgba(13,10,18,.55); border-radius:12px; padding:8px 16px 5px; opacity:0; transition:opacity .3s; }
+  #hint.show { opacity:1; }
+  #toast { position:fixed; z-index:6; left:50%; top:96px; transform:translate(-50%,-10px) rotate(-2deg); opacity:0; pointer-events:none;
+    font-family:Bangers; font-size:20px; letter-spacing:1.5px; color:var(--ink); background:var(--sun); border:3px solid var(--ink); border-radius:12px;
+    box-shadow:5px 5px 0 var(--hot); padding:7px 14px 4px; transition:opacity .3s, transform .4s cubic-bezier(.2,1.6,.4,1); white-space:nowrap; }
+  #toast.show { opacity:1; transform:translate(-50%,0) rotate(-2deg); }
+
+  /* phones / portrait: a dock at the bottom holds packs + two rails */
+  @media (max-width:760px), (max-aspect-ratio:1/1) {
+    header { top:8px; }
+    .rail { top:auto; transform:none !important; flex-direction:row; padding:6px 8px; gap:4px; border-radius:14px; left:8px !important; right:8px !important; justify-content:space-around; }
+    .rail::before { inset:4px; border-radius:10px; }
+    .patch { width:min(15vw,58px); height:min(15vw,58px); }
+    #railR { bottom:10px; }
+    #railL { bottom:calc(min(15vw,58px) + 28px); }
+    .packs { top:auto; left:50%; transform:translateX(-50%); bottom:calc(2 * min(15vw,58px) + 48px); padding:4px 6px; gap:5px; border-radius:12px; box-shadow:3px 3px 0 var(--hot); }
+    .packs .btn { font-size:13px; padding:3px 7px 2px 4px; gap:3px; } .packs .btn img { width:20px; height:20px; }
+    .tools { top:auto; right:8px; bottom:calc(2 * min(15vw,58px) + 96px); flex-direction:column; gap:6px; }
+    .tools .btn { font-size:14px; padding:4px 8px 2px; }
+    #snap { left:auto; right:auto; left:8px; transform:none; bottom:calc(2 * min(15vw,58px) + 96px); font-size:19px; padding:7px 12px 4px; }
+    #snap.ready { animation:pulseM 1s ease-in-out infinite; }
+    @keyframes pulseM { 50% { transform:scale(1.08) rotate(-2deg); } }
+    #zitHud { top:64px; bottom:auto; font-size:15px; }
+    #toast { top:100px; font-size:17px; }
+  }
+
+  /* --- countdown / flash --- */
+  #count { position:fixed; inset:0; z-index:30; display:grid; place-items:center; pointer-events:none; }
+  #count b { font-family:Bangers; font-weight:normal; font-size:clamp(120px,30vmin,260px); color:#fff; -webkit-text-stroke:4px var(--ink);
+    text-shadow:8px 8px 0 var(--ink), 14px 14px 0 var(--hot); animation:tick .9s cubic-bezier(.2,1.6,.4,1) both; }
+  @keyframes tick { 0% { transform:scale(2.2) rotate(-10deg); opacity:0; } 30% { transform:scale(1) rotate(-4deg); opacity:1; } 80% { opacity:1; } 100% { transform:scale(.8) rotate(-4deg); opacity:0; } }
+  #flash { position:fixed; inset:0; z-index:31; background:#fff; opacity:0; pointer-events:none; }
+  #flash.go { animation:flash .5s ease-out; }
+  @keyframes flash { 0% { opacity:1; } 100% { opacity:0; } }
+  #shots { position:fixed; z-index:32; right:12px; top:12px; display:flex; flex-direction:column; gap:6px; pointer-events:none; }
+  #shots img { width:84px; border:3px solid #fff; box-shadow:3px 3px 0 var(--ink); transform:rotate(3deg); animation:tixIn .5s cubic-bezier(.2,1.6,.4,1); }
+
+  .burst { position:fixed; z-index:15; pointer-events:none; width:170px; height:130px; margin:-65px 0 0 -85px; animation:pop .75s cubic-bezier(.2,1.8,.4,1) forwards; }
+  .burst span { position:absolute; inset:0; display:grid; place-items:center; font-family:Bangers; font-size:34px; letter-spacing:1px; color:#fff;
+    -webkit-text-stroke:2px var(--ink); text-shadow:3px 3px 0 var(--ink); }
+  @keyframes pop { 0% { transform:scale(.1) rotate(var(--r)); opacity:1; } 25% { transform:scale(1.15) rotate(var(--r)); }
+    70% { transform:scale(1) rotate(var(--r)); opacity:1; } 100% { transform:scale(1.05) translateY(-30px) rotate(var(--r)); opacity:0; } }
+  #win { position:fixed; inset:0; z-index:30; display:grid; place-items:center; pointer-events:none; opacity:0; }
+  #win.show { animation:winIn 2.9s ease forwards; }
+  #win .stamp { font-family:Bangers; text-align:center; line-height:.92; font-size:clamp(34px,6.2vw,78px); letter-spacing:3px; color:#fff;
+    -webkit-text-stroke:3px var(--ink); text-shadow:5px 5px 0 var(--ink), 9px 9px 0 var(--hot); transform:rotate(-6deg);
+    background:radial-gradient(closest-side, rgba(13,10,18,.55), transparent); padding:40px 60px; }
+  #win .stamp em { font-style:normal; color:var(--sun); font-size:1.35em; }
+  @keyframes winIn { 0% { opacity:0; transform:scale(2.4); } 12% { opacity:1; transform:scale(.92); } 18% { transform:scale(1.04); } 24%,82% { opacity:1; transform:scale(1); } 100% { opacity:0; transform:scale(1.1); } }
+  .confetti { position:fixed; top:-20px; width:10px; height:16px; z-index:29; pointer-events:none; border:2px solid var(--ink);
+    animation:fall var(--d) cubic-bezier(.3,.6,.6,1) forwards; }
+  @keyframes fall { to { transform:translate(var(--x), 110vh) rotate(720deg); } }
+
+  /* --- result: strip + email gate + coupon + UGC --- */
+  #result { position:fixed; inset:0; z-index:50; display:none; background:rgba(13,10,18,.72); padding:16px; overflow-y:auto; touch-action:pan-y; -webkit-user-select:text; user-select:text; }
+  #result.show { display:block; animation:fadeIn .3s ease; }
+  @keyframes fadeIn { from { opacity:0; } }
+  #result .wrap { display:flex; gap:22px; align-items:flex-start; justify-content:center; flex-wrap:wrap; min-height:100%; padding:8px 0 24px; }
+  #stripImg { height:min(72vh,640px); width:auto; max-width:62vw; border:4px solid var(--ink); box-shadow:8px 8px 0 var(--hot); transform:rotate(-2deg); background:#fbf7ef; animation:tixIn .6s cubic-bezier(.2,1.6,.4,1); }
+  .tix { position:relative; width:min(400px,100%); background:#fbf7ef; color:var(--ink); border:4px solid var(--ink); border-radius:22px;
+    box-shadow:8px 8px 0 var(--hot); padding:24px 22px 18px; text-align:center; transform:rotate(1deg); animation:tixIn .6s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes tixIn { from { transform:rotate(-14deg) scale(.3); } }
+  .tix::before { content:""; position:absolute; inset:8px; border:2px dashed #2ec4b6; border-radius:15px; pointer-events:none; }
+  .tix h2 { margin:0; font-family:Bangers; font-weight:normal; letter-spacing:2px; font-size:clamp(26px,6.5vw,36px); line-height:.95; color:var(--hot); -webkit-text-stroke:1.5px var(--ink); }
+  .tix p { margin:10px 0 12px; font:15px/1.35 system-ui,sans-serif; }
+  .tix .x { position:absolute; top:10px; right:14px; background:none; border:0; font:28px/1 Bangers; color:var(--ink); cursor:pointer; z-index:1; }
+  .tix form, .tix .stack { display:flex; flex-direction:column; gap:10px; text-align:left; position:relative; }
+  .tix input[type=email] { font:16px system-ui,sans-serif; padding:11px 12px; border:3px solid var(--ink); border-radius:10px; background:#fff; color:var(--ink); width:100%; }
+  .tix input[type=email]:focus { outline:3px solid var(--hot); outline-offset:1px; }
+  .tix label.chk { display:flex; gap:9px; align-items:flex-start; font:13px/1.35 system-ui,sans-serif; cursor:pointer; }
+  .tix label.chk input { width:20px; height:20px; flex:none; margin:0; accent-color:var(--hot); }
+  .tix .btn { width:100%; text-align:center; }
+  .tix .row { display:flex; gap:10px; justify-content:center; margin-top:4px; flex-wrap:wrap; }
+  .tix .row .btn { width:auto; flex:1 1 140px; }
+  .tix a.btn { text-decoration:none; display:inline-block; }
+  .tix .code { display:inline-block; font-family:Anton,Impact; font-size:28px; letter-spacing:4px; padding:8px 18px; border:3px dashed var(--ink); border-radius:10px; background:#fff; cursor:pointer; }
+  .tix small, .tix .fine { display:block; margin-top:10px; font:11px/1.35 system-ui,sans-serif; opacity:.7; text-align:center; }
+  .tix .err { color:#c4002f; font:600 13px system-ui,sans-serif; min-height:0; }
+  .ugc { margin-top:16px; padding-top:14px; border-top:2px dashed var(--ink); }
+  .ugc h3 { margin:0 0 4px; font-family:Bangers; font-weight:normal; letter-spacing:1.5px; font-size:22px; }
+  .ugc .btn { background:var(--cyan); }
+  .ok { font:600 14px system-ui,sans-serif; color:#0a7a3a; text-align:center; }
+  @media (max-width:760px), (max-aspect-ratio:1/1) {
+    #result .wrap { gap:14px; padding-top:0; }
+    #stripImg { height:min(36vh,330px); box-shadow:5px 5px 0 var(--hot); }
+    .tix { padding:20px 16px 14px; }
+  }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div id="bg"><canvas id="spat"></canvas></div>
+<canvas id="stage"></canvas>
+<video id="video" playsinline muted autoplay style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0"></video>
+
+<header class="ui"><div class="logo"><img src="brand/blemink-logo.png" alt="BlemInk"><span>BOOTH</span></div></header>
+
+<div class="packs ui" id="packs">
+  <button class="btn on" data-pack="street" title="Street pack"><img src="patches/spade.png" alt="">STREET</button>
+  <button class="btn" data-pack="goth" title="Goth pack"><img src="patches/goth/skull.png" alt="">GOTH</button>
+  <button class="btn" data-pack="trad" title="Traditional pack"><img src="patches/trad/rose.png" alt="">TRAD</button>
+</div>
+<div class="tools ui">
+  <button class="btn" id="zitBtn" title="New zits">MORE ZITS</button>
+  <button class="btn" id="peelBtn" title="Peel every patch off">PEEL ALL</button>
+  <button class="btn" id="muteBtn" title="Sound on/off">🔊</button>
+</div>
+<div class="rail ui" id="railL"></div>
+<div class="rail ui" id="railR"></div>
+<div id="zitHud" class="ui">ZITS LEFT: <b id="zitN">0</b></div>
+<button class="btn big ui" id="snap">📸 SNAP STRIP</button>
+<div id="hint"></div>
+<div id="toast"></div>
+<img id="ghost" alt="" />
+
+<div id="count"></div>
+<div id="flash"></div>
+<div id="shots"></div>
+<div id="win"><div class="stamp">BLEMISHES<br>SUCCESSFULLY<br><em>INKED</em></div></div>
+
+<div id="start">
+  <div class="card">
+    <div class="logo"><img src="brand/blemink-logo.png" alt="BlemInk"><span>BOOTH</span></div>
+    <h1>AR PATCH BOOTH</h1>
+    <div class="pitch">PATCH YOUR OWN FACE · SNAP A STRIP · GET <b id="startOff">20% OFF</b></div>
+    <button class="btn big hot" id="goCam">📷 TAP TO START</button>
+    <button class="alt" id="goUpload" type="button">or upload a selfie</button>
+    <input type="file" id="upload" accept="image/*" />
+    <div id="msg" role="status" aria-live="polite"></div>
+    <p class="privacy">Face tracking runs on your device. Nothing is uploaded unless you choose to submit your strip.</p>
+  </div>
+</div>
+
+<div id="result" role="dialog" aria-modal="true" aria-labelledby="rsT">
+  <div class="wrap">
+    <img id="stripImg" alt="Your BlemInk photo strip" />
+    <div class="tix">
+      <button class="x" id="rsX" aria-label="Close">×</button>
+      <!-- step 1: email gate -->
+      <div id="gate">
+        <h2 id="rsT">YOUR STRIP IS READY.<br>GRAB <span class="off"></span>.</h2>
+        <p>Drop your email to unlock your code and save or share your strip.</p>
+        <form id="emailForm" novalidate>
+          <input type="email" id="email" placeholder="you@email.com" autocomplete="email" inputmode="email" required aria-label="Email" />
+          <label class="chk"><input type="checkbox" id="consent" required /> <span>Yes, email me BlemInk drops, deals and my code. Unsubscribe anytime.</span></label>
+          <div class="err" id="emailErr"></div>
+          <button class="btn big hot" type="submit">UNLOCK <span class="off"></span> + SAVE STRIP</button>
+        </form>
+        <div class="row"><button class="btn" id="retake1" type="button">RETAKE</button></div>
+      </div>
+      <!-- step 2: coupon + save/share + optional UGC -->
+      <div id="won" hidden>
+        <h2>PATCHED UP.<br><span class="off"></span> UNLOCKED.</h2>
+        <p>Tap the code to copy it. It's applied for you when you shop.</p>
+        <div class="code" id="code" title="Copy code"></div>
+        <div class="row">
+          <a class="btn hot" id="shop" href="#" target="_top">SHOP PATCHES</a>
+          <button class="btn" id="save" type="button">SAVE / SHARE</button>
+        </div>
+        <div class="row"><button class="btn" id="retake2" type="button" style="background:#fff">RETAKE</button></div>
+        <div class="ugc" id="ugc" hidden>
+          <h3>GET FEATURED</h3>
+          <form id="ugcForm" class="stack" novalidate>
+            <label class="chk"><input type="checkbox" id="adult" /> <span>I'm 18 or older and the only person in this photo (or everyone in it is 18+ and agreed).</span></label>
+            <label class="chk"><input type="checkbox" id="rights" /> <span>BlemInk may repost this strip on its site and socials, with credit.</span></label>
+            <div class="err" id="ugcErr"></div>
+            <button class="btn" type="submit" id="ugcBtn">SUBMIT MY STRIP</button>
+          </form>
+          <div class="ok" id="ugcOk" hidden>Sent! We'll tag you if it gets featured.</div>
+        </div>
+        <span class="fine" id="fine"></span>
+      </div>
+      <span class="fine">Your photo stays on this device unless you submit it.</span>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./booth.js?v=1"></script>
+</body>
+</html>
