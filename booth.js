@@ -38,6 +38,21 @@ const PACK_INK = {
 const IMG = {};
 const patchImg = (n) => IMG[n] ||= Object.assign(new Image(), { src: `patches/${n}.png` });
 for (const k of PACK_ORDER) PACKS[k].forEach(patchImg);
+// stuck on the face a patch is clear film: key the white sticker fill out so only the ink shows
+const CLEAR = {};
+function clearPatch(n) {
+  if (CLEAR[n]) return CLEAR[n];
+  const img = patchImg(n); if (!img.complete || !img.naturalWidth) return null;
+  const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+  const c = cv.getContext('2d'); c.drawImage(img, 0, 0);
+  const id = c.getImageData(0, 0, cv.width, cv.height), d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const k = Math.min(1, (1 - Math.min(d[i], d[i + 1], d[i + 2]) / 255) * 1.15);
+    d[i] = d[i + 1] = d[i + 2] = 8; d[i + 3] = d[i + 3] * k;
+  }
+  c.putImageData(id, 0, 0);
+  return (CLEAR[n] = cv);
+}
 const logoImg = Object.assign(new Image(), { src: 'brand/blemink-logo.png' });
 
 const $ = (id) => document.getElementById(id);
@@ -381,12 +396,12 @@ function drawZit(ctx, z, now) {
   ctx.restore();
 }
 function drawPatch(ctx, pt, now) {
-  const img = patchImg(pt.name); if (!img.complete || !img.naturalWidth) return;
+  const img = clearPatch(pt.name); if (!img) return;
   const p = anchorPos(pt.an), u = frame.u;
   const k = Math.min(1, (now - pt.t0) / 260), sc = k < 1 ? 1.35 - 0.35 * k + 0.12 * Math.sin(k * Math.PI) : 1;
   const S = u * PATCH_SIZE * sc;
   ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(frame.roll); ctx.scale(frame.sx, 1); ctx.rotate(pt.tilt);
-  ctx.shadowColor = 'rgba(0,0,0,.28)'; ctx.shadowBlur = S * 0.06; ctx.shadowOffsetY = S * 0.03;
+  ctx.shadowColor = 'rgba(0,0,0,.22)'; ctx.shadowBlur = S * 0.03; ctx.shadowOffsetY = S * 0.015;
   ctx.drawImage(img, -S / 2, -S / 2, S, S);
   ctx.restore();
 }

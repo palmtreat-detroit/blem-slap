@@ -187,8 +187,9 @@ const ZONE_GLSL = /* glsl */`
     }
     return m;
   }
-  float stickMask(out vec3 col){
-    float m = 0.0; col = vec3(0.0);
+  // returns the patch footprint (clear film); ink = the printed linework only (the white sticker fill is see-through once stuck)
+  float stickMask(out vec3 col, out float ink){
+    float m = 0.0; col = vec3(0.0); ink = 0.0;
     for (int i = 0; i < 24; i++) {
       if (i >= uStickN) break;
       vec3 q = (uStickM[i] * vec4(vRest, 1.0)).xyz;
@@ -201,7 +202,9 @@ const ZONE_GLSL = /* glsl */`
       float col10 = mod(info.x, 10.0), row3 = floor(info.x / 10.0 + 0.01);
       vec4 tc = textureGrad(uAtlas, vec2((col10 + cuv.x) / 10.0, 1.0 - (row3 + 1.0 - cuv.y) / 3.0), gx, gy);
       float a = smoothstep(0.35, 0.65, tc.a);
-      col = mix(col, tc.rgb * tc.rgb, a);
+      float k = a * clamp((1.0 - min(tc.r, min(tc.g, tc.b))) * 1.15, 0.0, 1.0); // white -> clear
+      col = mix(col, vec3(0.012, 0.012, 0.016), k);
+      ink = max(ink, k);
       m = max(m, a);
     }
     return m;
@@ -371,9 +374,9 @@ function skinMaterial(map, color = SKIN_TINT) {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.02, 0.03), tat * 0.92);
           vec3 zc; float zm = zitMask(zc);
           diffuseColor.rgb = mix(diffuseColor.rgb, zc, zm);
-          vec3 sc; stickAmt = stickMask(sc);
-          diffuseColor.rgb = mix(diffuseColor.rgb, sc, stickAmt);
-          hairAmt *= (1.0 - stickAmt) * (1.0 - zm); beardAmt *= (1.0 - stickAmt) * (1.0 - zm);
+          vec3 sc; float sInk; stickAmt = stickMask(sc, sInk);
+          diffuseColor.rgb = mix(diffuseColor.rgb, sc, sInk);
+          hairAmt *= (1.0 - sInk) * (1.0 - zm); beardAmt *= (1.0 - sInk) * (1.0 - zm);
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { // his lids: the normal map's sharp creases there caught the warm key light as yellow streaks -> flatten it
@@ -426,7 +429,7 @@ function shellMaterial(layer, offset) {
           float r = mix(0.58, 0.3, uLayer / strandLen);
           if (length(f - c) > r) discard;
           vec3 zc; if (zitMask(zc) > 0.3) discard;
-          vec3 sc; if (stickMask(sc) > 0.3) discard;
+          vec3 sc; float sInk; if (stickMask(sc, sInk) > 0.3) discard;
           float ao = mix(0.6, 1.15, uLayer / max(len, 0.001));
           diffuseColor.rgb = (uHair * (0.7 + 0.6 * h) + vec3(0.025, 0.014, 0.008) * h) * ao;
           if (!isBrow && uStyle < 0.5) diffuseColor.rgb *= mix(0.5, 1.6, waves());
